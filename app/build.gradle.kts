@@ -53,6 +53,8 @@ dependencies {
     implementation(libs.appcompat)
     implementation(libs.constraintlayout)
     implementation(libs.material)
+    // ② 센서 지도: OpenStreetMap 지도 (API 키 필요 없음)
+    implementation(libs.osmdroid.android)
     testImplementation(libs.junit)
     testImplementation(libs.json)  // 단위 테스트(PC)용 org.json. 앱에서는 Android 내장 org.json 을 쓴다
     androidTestImplementation(libs.espresso.core)
