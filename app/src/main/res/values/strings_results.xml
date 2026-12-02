@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- ② 이승찬: 환경 개선 결과 화면 문구 (다른 팀원 strings.xml 과 충돌하지 않도록 파일을 나눔) -->
+<resources>
+    <string name="results_title">환경 개선 결과</string>
+    <string name="results_candidates_only">점검 후보만 보기</string>
+    <string name="results_retry">다시 시도</string>
+    <string name="results_empty">점검 후보로 판정된 지점·시간대가 없어요.</string>
+    <string name="results_rule">응답 10건 이상 · 불편 비율 50% 이상 · 불편이 나온 날 3일 이상이면 점검 후보예요. 응답이 10건 미만이면 판단 자료 부족으로 표시해요.</string>
+    <string name="results_tap_hint">눌러서 시간대별 표와 그래프 보기</string>
+    <string name="results_detail_table">시간대별 집계</string>
+    <string name="results_detail_chart">시간대별 그래프</string>
+</resources>
