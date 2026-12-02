@@ -1,0 +1,11 @@
+<resources>
+    <!-- Main non-white fill sampled from the supplied university logo. -->
+    <color name="cbnu_primary">#B92454</color>
+    <color name="cbnu_paper">#FFFAFB</color>
+    <color name="cbnu_ink">#30252C</color>
+    <color name="cbnu_muted">#695A62</color>
+    <color name="cbnu_line">#E4D7DE</color>
+    <color name="cbnu_error">#942C46</color>
+    <color name="cbnu_ripple">#26B92454</color>
+    <color name="cbnu_map_label_bg">#EBFFFAFB</color>
+</resources>

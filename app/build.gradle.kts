@@ -42,6 +42,9 @@ android {
             }
         }
     }
+    packaging {
+        jniLibs { useLegacyPackaging = true }  // MapLibre 네이티브 라이브러리
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_11
         targetCompatibility = JavaVersion.VERSION_11
@@ -53,6 +56,7 @@ dependencies {
     implementation(libs.appcompat)
     implementation(libs.constraintlayout)
     implementation(libs.material)
+    implementation(libs.maplibre)  // ① 캠퍼스 오프라인 지도
     testImplementation(libs.junit)
     testImplementation(libs.json)  // 단위 테스트(PC)용 org.json. 앱에서는 Android 내장 org.json 을 쓴다
     androidTestImplementation(libs.espresso.core)

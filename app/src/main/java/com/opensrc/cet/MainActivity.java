@@ -1,37 +1,710 @@
 package com.opensrc.cet;
 
-import android.os.Bundle;
+import android.Manifest;
+import android.app.*;
+import android.content.*;
+import android.content.pm.PackageManager;
+import android.graphics.drawable.Drawable;
+import android.location.*;
+import android.os.*;
+import android.view.*;
+import android.widget.*;
+import com.opensrc.cet.data.*;
+import org.maplibre.android.geometry.LatLng;
+import java.time.*;
+import java.time.format.DateTimeFormatter;
+import java.util.*;
 
-import androidx.activity.EdgeToEdge;
-import androidx.appcompat.app.AppCompatActivity;
-import androidx.core.graphics.Insets;
-import androidx.core.view.ViewCompat;
-import androidx.core.view.WindowInsetsCompat;
-
-import com.opensrc.cet.map.SensorMapRepository;
-import com.opensrc.cet.results.SiteResultsActivity;
-
-public class MainActivity extends AppCompatActivity {
-
-    @Override
-    protected void onCreate(Bundle savedInstanceState) {
-        super.onCreate(savedInstanceState);
-        EdgeToEdge.enable(this);
-        setContentView(R.layout.activity_main);
-        ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.main), (v, insets) -> {
-            Insets systemBars = insets.getInsets(WindowInsetsCompat.Type.systemBars());
-            v.setPadding(systemBars.left, systemBars.top, systemBars.right, systemBars.bottom);
-            return insets;
-        });
-
-        // 임시 진입점: ① 화면 구성이 들어오면 이 버튼을 그쪽 메뉴로 옮긴다
-        findViewById(R.id.main_open_results).setOnClickListener(v ->
-                startActivity(SiteResultsActivity.createIntent(this, null)));
-
-        // SM-1: 앱 실행 시 최신 센서 정보를 미리 받아 둔다 (지도 화면은 SensorMapRepository 값을 그린다)
-        if (savedInstanceState == null) {
-            SensorMapRepository.get(this).refreshMarkers();
-            SensorMapRepository.get(this).refreshShadow();
+public final class MainActivity extends FieldPages implements LocationListener {
+  private final Deque<String> history = new ArrayDeque<>();
+  private final PreviewScan scan = new PreviewScan();
+  private final Handler handler = new Handler(Looper.getMainLooper());
+  private final Runnable pulse =
+      new Runnable() {
+        public void run() {
+          int previousTick = scan.tick;
+          scan.update();
+          if (lastFix != null && !CampusLocation.fresh(lastFix)) {
+            lastFix = null;
+            displayFix();
+          }
+          if ("scan".equals(screen)
+              && (previousTick != scan.tick
+                  || !android.text.TextUtils.equals(transfer.getText(), transferLabel()))) {
+            updateScan();
+          }
+          handler.postDelayed(this, 500);
         }
+      };
+  private CampusMap map;
+  private FrameLayout mapHost;
+  private TextView locationTag;
+  private Bundle mapState;
+  private boolean following = true, resumed, listening;
+  private LinearLayout menu, legend, sheet;
+  private TextView scanTitle, scanTime, scanList, scanResult, signalHint;
+  private ProgressBar scanBar;
+  private TextView transfer;
+  private boolean expanded, foreground;
+  private PopupWindow menuPopup;
+  private Location lastFix;
+  private LocationManager locations;
+  static final DateTimeFormatter CLOCK =
+      DateTimeFormatter.ofPattern("HH:mm", Locale.KOREA).withZone(ZoneId.of("Asia/Seoul"));
+
+  static String time(Instant t) {
+    return t == null ? "--" : CLOCK.format(t);
+  }
+
+  static String value(Double n, String unit) {
+    return n == null ? "--" : String.format(Locale.KOREA, "%.1f%s", n, unit);
+  }
+
+  @Override
+  public void onCreate(Bundle state) {
+    super.onCreate(state);
+    store = new LocalPreview(this);
+    locations = (LocationManager) getSystemService(LOCATION_SERVICE);
+    screen = store.id == null ? "login" : "home";
+    if (state != null && store.id != null) {
+      screen = state.getString("page", "home");
+      ArrayList<String> saved = state.getStringArrayList("history");
+      if (saved != null) history.addAll(saved);
     }
+    if (state != null) {
+      mapState = state.getBundle("mapState");
+      following = state.getBoolean("following", true);
+    }
+    render();
+  }
+
+  @Override
+  protected void onSaveInstanceState(Bundle out) {
+    super.onSaveInstanceState(out);
+    out.putBundle("mapState", map == null ? mapState : map.save());
+    out.putBoolean("following", following);
+    out.putString("page", screen);
+    out.putStringArrayList("history", new ArrayList<>(history));
+  }
+
+  @Override
+  protected void onStart() {
+    super.onStart();
+    foreground = true;
+    handler.post(pulse);
+    if (map != null) map.start();
+    listenGps();
+  }
+
+  @Override
+  protected void onStop() {
+    foreground = false;
+    handler.removeCallbacks(pulse);
+    stopScan();
+    stopGps();
+    if (map != null) map.stop();
+    super.onStop();
+  }
+
+  @Override protected void onResume() {
+    super.onResume();
+    resumed = true;
+    if (map != null) map.resume();
+    listenGps();
+    updateLocationTag();
+  }
+
+  @Override protected void onPause() {
+    resumed = false;
+    if (map != null) map.pause();
+    super.onPause();
+  }
+
+  @Override public void onLowMemory() {
+    super.onLowMemory();
+    if (map != null) map.lowMemory();
+  }
+
+  private void detachHome() {
+    stopGps();
+    if (map != null) {
+      mapState = map.save();
+      map.close();
+      map = null;
+    }
+    mapHost = null;
+    locationTag = null;
+  }
+
+  @Override protected void onDestroy() {
+    detachHome();
+    super.onDestroy();
+  }
+
+  @Override
+  void go(String next) {
+    if (next.equals(screen)) return;
+    history.push(screen);
+    screen = next;
+    expanded = false;
+    render();
+  }
+
+  @Override
+  void openHome() {
+    history.clear();
+    screen = "home";
+    expanded = false;
+    render();
+  }
+
+  @Override
+  public void onBackPressed() {
+    if (expanded && screen.equals("home")) {
+      expanded = false;
+      buildMenu();
+      return;
+    }
+    if (!history.isEmpty()) {
+      screen = history.pop();
+      render();
+    } else if (store.id != null && !screen.equals("home")) openHome();
+    else super.onBackPressed();
+  }
+
+  @Override
+  void render() {
+    detachHome();
+    switch (screen) {
+      case "home":
+        home();
+        break;
+      case "login":
+        login();
+        break;
+      case "pet":
+        pet();
+        break;
+      case "catalog":
+        catalog();
+        break;
+      case "draw":
+        drawPage();
+        break;
+      case "feedback":
+        feedback();
+        break;
+      case "settings":
+        settings();
+        break;
+      case "rank":
+        ranking();
+        break;
+      case "scan":
+        scanPage();
+        break;
+      default:
+        openHome();
+    }
+  }
+
+  @Override
+  void page(String title) {
+    setContentView(R.layout.page);
+    body = findViewById(R.id.body);
+    LinearLayout top = findViewById(R.id.toolbar);
+    if (!"login".equals(screen)) {
+      TextView back = button("‹", false, this::onBackPressed);
+      back.setTextSize(24);
+      back.setContentDescription("뒤로");
+      top.addView(back, dp(48), dp(48));
+      gap(top, 10);
+    }
+    weighted(top, txt(title, 20, ink, true));
+    smallTag(top, "로컬 시연");
+  }
+
+  private void home() {
+    setContentView(R.layout.home);
+    mapHost = findViewById(R.id.map);
+    menu = findViewById(R.id.menu);
+    legend = findViewById(R.id.legend);
+    sheet = findViewById(R.id.sheet);
+    UserState user = store.state();
+    LinearLayout head = findViewById(R.id.home_header), title = column();
+    weighted(head, title);
+    eyebrow(title, "C.E.T.   /   충북대학교");
+    gap(title, 2);
+    add(title, txt("개신캠퍼스 탐사", 23, ink, true));
+    TextView petButton = button("내 펫  Lv." + user.pet.level + "  ›", false, () -> go("pet"));
+    head.addView(petButton);
+    LinearLayout zoom = findViewById(R.id.zoom);
+    map = new CampusMap(mapHost, mapState, following, user.pet, store.selected(),
+        store.petEnvironment(), this::selectSensor, () -> {
+          following = false;
+          updateLocationTag();
+        });
+    if (foreground) map.start();
+    if (resumed) map.resume();
+    TextView locate = button("◎", false, this::recenter);
+    locate.setTextSize(22);
+    locate.setContentDescription("내 위치로 돌아가기");
+    zoom.addView(locate, dp(48), dp(48));
+    for (boolean in : new boolean[]{true, false}) {
+      TextView z = button(in ? "+" : "−", false, () -> { if (map != null) map.zoom(in); });
+      z.setTextSize(20); z.setContentDescription(in ? "지도 확대" : "지도 축소");
+      zoom.addView(z, dp(48), dp(48));
+    }
+    listenGps();
+    if (gps() && !permitted() && !flag("askedLocation", false)) {
+      mapHost.post(() -> { if (map != null && !isFinishing()) setGps(true); });
+    }
+    buildMenu();
+    drawSheet();
+  }
+
+  void selectSensor(int n) {
+    store.select(n);
+    if (map != null) map.select(n, store.petEnvironment());
+    drawSheet();
+  }
+
+  private void buildMenu() {
+    menu.removeAllViews();
+    TextView toggle = button("메뉴", false, () -> showMenu());
+    Drawable icon = getDrawable(R.drawable.menu_lines);
+    icon.setBounds(0, 0, dp(18), dp(18));
+    icon.setTint(primary);
+    toggle.setCompoundDrawables(icon, null, null, null);
+    toggle.setCompoundDrawablePadding(dp(4));
+    toggle.setContentDescription("메뉴 열기");
+    menu.addView(toggle, new LinearLayout.LayoutParams(-2, -2));
+  }
+
+  private void showMenu() {
+    if (menuPopup != null && menuPopup.isShowing()) {
+      menuPopup.dismiss();
+      return;
+    }
+    String[] names = {"스킨 도감", "뽑기", "피드백", "설정"},
+        pages = {"catalog", "draw", "feedback", "settings"};
+    int[] icons = {R.drawable.book, R.drawable.star, R.drawable.chat, R.drawable.sliders};
+    LinearLayout panel = column();
+    pad(panel, 5, 5);
+    for (int i = 0; i < names.length; i++) {
+      final String dest = pages[i];
+      TextView item =
+          button(
+              names[i],
+              false,
+              () -> {
+                menuPopup.dismiss();
+                go(dest);
+              });
+      item.setBackground(shape(WHITE, 12, false));
+      Drawable icon = getDrawable(icons[i]);
+      icon.setBounds(0, 0, dp(18), dp(18));
+      icon.setTint(primary);
+      item.setCompoundDrawables(icon, null, null, null);
+      item.setCompoundDrawablePadding(dp(10));
+      add(panel, item);
+    }
+    ScrollView scroll = new ScrollView(this);
+    scroll.addView(panel);
+    menuPopup = new PopupWindow(scroll, dp(152), -2, true);
+    menuPopup.setOutsideTouchable(true);
+    menuPopup.setBackgroundDrawable(shape(WHITE, 16, true));
+    menuPopup.setElevation(dp(7));
+    menuPopup.setOnDismissListener(() -> expanded = false);
+    expanded = true;
+    menuPopup.showAsDropDown(menu, 0, dp(3), Gravity.END);
+  }
+
+  private void drawSheet() {
+    if (mapHost == null) return;
+    SiteEnvironment e = store.environment();
+    legend.removeAllViews();
+    locationTag = txt(positionLabel(), 12, primary, true);
+    pad(locationTag, 10, 6);
+    locationTag.setBackground(shape(paper, 16, true));
+    legend.addView(locationTag, -2, -2);
+    updateLocationTag();
+    if (store.device.getBoolean("bubble", true)) {
+      gap(legend, 5);
+      smallTag(
+          legend,
+          e.sensorNo == 0
+              ? "센서 핀을 눌러 보세요"
+              : e.siteName
+                  + "\n온도  "
+                  + value(e.temperatureC, "°C")
+                  + "  ·  "
+                  + time(e.tempMeasuredAt)
+                  + "\n습도  "
+                  + value(e.humidityRh, "%")
+                  + "  ·  "
+                  + time(e.humidityMeasuredAt));
+    }
+    sheet.removeAllViews();
+    LinearLayout line = row();
+    add(sheet, line);
+    LinearLayout title = column();
+    weighted(line, title);
+    eyebrow(title, "선택한 관측 지점");
+    gap(title, 2);
+    add(title, txt(e.siteName, 22, ink, true));
+    line.addView(button("지점 선택  ⌄", false, this::chooseSite));
+    gap(sheet, 6);
+    LinearLayout metrics = row();
+    add(sheet, metrics);
+    metric(metrics, "온도", value(e.temperatureC, "°C"), e.tempMeasuredAt);
+    gap(metrics, 7);
+    metric(metrics, "습도", value(e.humidityRh, "%"), e.humidityMeasuredAt);
+    gap(sheet, 8);
+    add(sheet, button(scan.active ? "수집 진행 상황 보기" : "센서 수집 열기", true, () -> go("scan")));
+  }
+
+  private void metric(LinearLayout parent, String title, String val, Instant at) {
+    LinearLayout b = column();
+    b.setBackground(shape(WHITE, 13, true));
+    pad(b, 10, 6);
+    weighted(parent, b);
+    add(b, txt(title + "  ·  " + time(at), 12, muted, false));
+    add(b, txt(val, 20, ink, true));
+  }
+
+  private void chooseSite() {
+    String[] names = new String[LocalPreview.SENSORS.length];
+    for (int i = 0; i < names.length; i++) names[i] = "센서 " + LocalPreview.SENSORS[i];
+    new AlertDialog.Builder(this)
+        .setTitle("관측 지점 선택")
+        .setItems(names, (d, w) -> selectSensor(LocalPreview.SENSORS[w]))
+        .show();
+  }
+
+  private boolean flag(String key, boolean def) {
+    return store.device.getBoolean(key, def);
+  }
+
+  private boolean gps() {
+    return flag("gps", true);
+  }
+
+  private boolean permitted() {
+    return checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
+            == PackageManager.PERMISSION_GRANTED
+        || checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION)
+            == PackageManager.PERMISSION_GRANTED;
+  }
+
+  private boolean providerOn(String p) {
+    try { return locations.isProviderEnabled(p); }
+    catch (IllegalArgumentException | SecurityException e) { return false; }
+  }
+
+  private boolean servicesOn() {
+    return providerOn(LocationManager.GPS_PROVIDER) || providerOn(LocationManager.NETWORK_PROVIDER);
+  }
+
+  private String positionLabel() {
+    if (map == null) return "캠퍼스 지도";
+    if (!gps()) return "위치 표시 꺼짐";
+    if (!permitted()) return "위치 권한 필요";
+    if (!servicesOn()) return "기기 위치 서비스 꺼짐";
+    if (lastFix == null) return "현재 위치 수신 중";
+    if (!CampusMap.COVERAGE.contains(new LatLng(lastFix.getLatitude(), lastFix.getLongitude())))
+      return "오프라인 지도 범위 밖";
+    String mode = following ? "내 위치 따라가기" : "지도 둘러보기";
+    return checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        ? mode : mode + " · 대략적 위치";
+  }
+
+  private void updateLocationTag() {
+    if (locationTag == null) return;
+    String label = positionLabel();
+    if (!android.text.TextUtils.equals(locationTag.getText(), label)) locationTag.setText(label);
+    locationTag.setContentDescription(lastFix == null ? label :
+        String.format(Locale.ROOT, "%s, 위도 %.6f 경도 %.6f", label, lastFix.getLatitude(), lastFix.getLongitude()));
+  }
+
+  private void displayFix() {
+    if (map != null) map.setPosition(lastFix == null ? null : new LatLng(lastFix.getLatitude(), lastFix.getLongitude()));
+    updateLocationTag();
+  }
+
+  private void recenter() {
+    following = true;
+    if (map != null) map.follow();
+    if (!gps() || !permitted()) { setGps(true); return; }
+    if (!servicesOn()) { startActivity(new Intent(android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS)); return; }
+    listenGps();
+    updateLocationTag();
+  }
+
+  @Override void setGps(boolean enabled) {
+    store.device.edit().putBoolean("gps", enabled).apply();
+    if (enabled && !permitted()) {
+      boolean blocked = flag("askedLocation", false) &&
+          !shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_COARSE_LOCATION) &&
+          !shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_FINE_LOCATION);
+      if (blocked) {
+        new AlertDialog.Builder(this).setMessage("앱 설정에서 위치 권한을 허용해 주세요.")
+            .setPositiveButton("앱 설정", (d, w) -> startActivity(new Intent(
+                android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                android.net.Uri.parse("package:" + getPackageName()))))
+            .setNegativeButton("닫기", null).show();
+      } else {
+        store.device.edit().putBoolean("askedLocation", true).apply();
+        requestPermissions(new String[]{Manifest.permission.ACCESS_COARSE_LOCATION,
+            Manifest.permission.ACCESS_FINE_LOCATION}, 41);
+      }
+    } else if (enabled) {
+      following = true;
+      if (map != null) map.follow();
+      listenGps();
+    } else {
+      stopGps();
+    }
+    updateLocationTag();
+  }
+
+  private void stopGps() {
+    if (listening) {
+      try { locations.removeUpdates(this); } catch (SecurityException ignored) {}
+    }
+    listening = false;
+    lastFix = null;
+    displayFix();
+  }
+
+  private void listenGps() {
+    if (!foreground || !gps() || !permitted() || map == null || listening) return;
+    for (String p : new String[]{LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER}) {
+      if (LocationManager.GPS_PROVIDER.equals(p) &&
+          checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) continue;
+      try {
+        locations.requestLocationUpdates(p, 1000L, 0f, this, Looper.getMainLooper());
+        listening = true;
+        if (providerOn(p)) {
+          Location recent = locations.getLastKnownLocation(p);
+          if (CampusLocation.accept(lastFix, recent)) lastFix = recent;
+        }
+      } catch (SecurityException | IllegalArgumentException ignored) {}
+    }
+    displayFix();
+  }
+
+  @Override public void onRequestPermissionsResult(int code, String[] names, int[] grants) {
+    super.onRequestPermissionsResult(code, names, grants);
+    if (code == 41) {
+      if (!permitted()) {
+        store.device.edit().putBoolean("gps", false).apply();
+        stopGps();
+        toast("내 위치 버튼을 누르면 위치 권한을 다시 설정할 수 있어요.");
+      } else listenGps();
+      updateLocationTag();
+      if ("settings".equals(screen)) render();
+    }
+  }
+
+  @Override public void onLocationChanged(Location fix) {
+    if (!listening || !foreground || map == null || !gps() || !permitted()) return;
+    if (CampusLocation.accept(lastFix, fix)) {
+      lastFix = new Location(fix);
+      displayFix();
+    }
+  }
+
+  @Override public void onProviderEnabled(String p) { updateLocationTag(); }
+
+  @Override public void onProviderDisabled(String p) {
+    if (lastFix != null && p.equals(lastFix.getProvider())) lastFix = null;
+    displayFix();
+  }
+
+  @Override public void onStatusChanged(String p, int s, Bundle b) {}
+
+  @Override
+  void stopScan() {
+    scan.stop();
+  }
+
+  private void scanPage() {
+    page("센서 수집");
+    eyebrow(body, "BLE   /   모의 신호");
+    gap(body, 6);
+    add(body, txt("주변 센서 탐색", 29, ink, true));
+    gap(body, 8);
+    copy(body, "10초마다 한 구간을 마치고 신호가 가장 강한 유효 센서를 후보로 표시해요.");
+    gap(body, 12);
+    LinearLayout c = card(body);
+    scanTitle = txt("", 18, ink, true);
+    add(c, scanTitle);
+    gap(c, 6);
+    scanTime = txt("", 15, muted, false);
+    add(c, scanTime);
+    scanBar = bar(c, 0, 10);
+    boolean bt = flag("bt", true), permission = flag("blePerm", true);
+    gap(c, 10);
+    TextView start =
+        button(
+            scan.active ? "수집 중지" : "모의 수집 시작",
+            true,
+            () -> {
+              if (scan.active) scan.stop();
+              else scan.start(flag("silent", false));
+              scanPage();
+            });
+    if (!bt || !permission) inactive(start);
+    add(c, start);
+    if (!bt || !permission) {
+      gap(c, 8);
+      copy(c, !bt ? "블루투스가 꺼져 있어요." : "스캔 권한이 필요해요.");
+      add(c, button("테스트 설정 열기", false, () -> go("settings")));
+    }
+    heading(body, "수신 센서");
+    LinearLayout list = card(body);
+    scanList = txt("", 16, ink, false);
+    add(list, scanList);
+    heading(body, "최근 구간");
+    LinearLayout result = card(body);
+    scanResult = txt("", 15, primary, true);
+    add(result, scanResult);
+    gap(result, 6);
+    copy(result, "모의 수집은 기록 후보만 표시해요. 먹이와 랭킹은 그대로예요.");
+    gap(body, 8);
+    transfer = txt("", 14, muted, false);
+    add(body, transfer);
+    add(body, button("전송 상태 예시 선택", false, this::transferExamples));
+    gap(body, 8);
+    signalHint = button("유효한 센서 신호를 받지 못했어요 · 지도 이동", false, this::openHome);
+    add(body, signalHint);
+    updateScan();
+  }
+
+  private void updateScan() {
+    transfer.setText(transferLabel());
+    transfer.setVisibility(transfer.length() == 0 ? View.GONE : View.VISIBLE);
+    scanTitle.setText(scan.active ? "●   수집 중" : "○   수집 대기");
+    scanTime.setText(
+        "완료 " + scan.completed + "구간   ·   현재 " + (scan.active ? scan.tick % 10 : 0) + " / 10초");
+    scanBar.setProgress(scan.active ? scan.tick % 10 : 0);
+    StringBuilder s = new StringBuilder();
+    for (Measurement m : scan.visible) {
+      if (s.length() > 0) s.append("\n\n");
+      s.append(m.sensorNo == 7 ? "opensrc1" : "opensrc3")
+          .append("  ·  센서 ")
+          .append(m.sensorNo)
+          .append("     ")
+          .append(m.rssiDbm)
+          .append(" dBm\n")
+          .append("온도   ")
+          .append(value(m.temperatureC, "°C"));
+    }
+    scanList.setText(s.length() == 0 ? "수신된 신호가 없어요." : s.toString());
+    scanResult.setText(scan.result);
+    signalHint.setVisibility(
+        scan.active && scan.silent && scan.tick >= 30 ? View.VISIBLE : View.GONE);
+  }
+
+  private void transferExamples() {
+    String[] options = {"전송 전 연결 실패", "전송 후 응답 유실", "입력 오류 (400)", "24시간 지난 미완료 기록", "예시 지우기"};
+    new AlertDialog.Builder(this)
+        .setTitle("모의 전송 상태")
+        .setItems(
+            options,
+            (dlg, index) -> {
+              long now = Instant.now().getEpochSecond();
+              store
+                  .account
+                  .edit()
+                  .putInt("transferType", index)
+                  .putLong("transferAt", index == 3 ? now - 86401 : now)
+                  .apply();
+              updateScan();
+            })
+        .show();
+  }
+
+  private String transferLabel() {
+    int mode = store.account.getInt("transferType", 4);
+    if (mode == 4) return "";
+    long age = Math.max(0, Instant.now().getEpochSecond() - store.account.getLong("transferAt", 0));
+    if (mode == 2) return "입력 오류 (400) · 값을 수정해야 해요.";
+    if (age > 86400) return "24시간 경과 · 미완료 예시가 만료됐어요.";
+    if (mode == 1) return "공용 저장 확인 필요 · 자동 재전송 보류";
+    long attempts = Math.min(3, age / 5);
+    return attempts < 3
+        ? "전송 전 연결 실패 · 모의 재시도 " + attempts + "/3 · 다음 시도까지 " + (5 - age % 5) + "초"
+        : "모의 재시도 3/3 · 기기 보관 중";
+  }
+
+  private void toggle(LinearLayout c, String label, String key, boolean def, boolean affectsScan) {
+    Switch s = new Switch(this);
+    s.setText(label);
+    s.setTextColor(ink);
+    s.setMinHeight(dp(50));
+    s.setChecked(flag(key, def));
+    add(c, s);
+    s.setOnCheckedChangeListener(
+        (b, v) -> {
+          store.device.edit().putBoolean(key, v).apply();
+          if (affectsScan) stopScan();
+        });
+  }
+
+  private void settings() {
+    page("설정");
+    eyebrow(body, "탐사 환경");
+    gap(body, 6);
+    add(body, txt("나의 설정", 28, ink, true));
+    heading(body, "지도");
+    LinearLayout c = card(body);
+    add(c, button("오프라인 지도 정보", false, () -> CampusMap.showCredits(this)));
+    toggle(c, "선택 지점 말풍선", "bubble", true, false);
+    Switch gp = new Switch(this);
+    gp.setText("기기 위치로 펫 이동");
+    gp.setChecked(gps() && permitted());
+    gp.setMinHeight(dp(50));
+    add(c, gp);
+    gp.setOnCheckedChangeListener((v, on) -> setGps(on));
+    copy(c, "지도 화면을 보는 동안 기기 위치를 받아 우왕이를 표시해요.");
+    heading(body, "수집 상황 시뮬레이션");
+    LinearLayout f = card(body);
+    toggle(f, "블루투스 켜짐", "bt", true, true);
+    toggle(f, "스캔 권한 허용", "blePerm", true, true);
+    toggle(f, "유효 신호 없음", "silent", false, true);
+    copy(f, "모의 수신 상태를 바꾸면 진행 중인 수집이 중지돼요.");
+    heading(body, "피드백 입력 테스트");
+    LinearLayout fb = card(body);
+    copy(
+        fb,
+        "센서 " + (store.selected() == 0 ? 7 : store.selected()) + "의 승인 수집 예시를 만들면 10분간 입력할 수 있어요.");
+    gap(fb, 7);
+    add(
+        fb,
+        button(
+            "승인 수집 예시 만들기",
+            false,
+            () -> {
+              store.makeReceipt();
+              go("feedback");
+            }));
+    heading(body, "계정");
+    LinearLayout ac = card(body);
+    add(ac, txt(store.state().nickname + "   ·   이 기기에 저장", 16, ink, true));
+    gap(ac, 8);
+    add(
+        ac,
+        button(
+            "다른 닉네임으로 접속",
+            false,
+            () -> {
+              stopScan();
+              store.logout();
+              history.clear();
+              screen = "login";
+              render();
+            }));
+  }
 }

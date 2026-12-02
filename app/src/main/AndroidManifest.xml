@@ -7,6 +7,9 @@
     <!-- ⑤ 배고픔 알림 -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- ① 지도 위 우왕이를 기기 위치에 표시 -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
 
     <application
         android:networkSecurityConfig="@xml/network_security_config"
@@ -26,9 +29,11 @@
             </intent-filter>
         </receiver>
 
+        <!-- ① 정운형: 캠퍼스 탐사 화면 (frontend 브랜치에서 통합) -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:theme="@style/AppTheme"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
