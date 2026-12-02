@@ -8,6 +8,8 @@ import android.graphics.PointF;
 import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.view.View;
+import com.opensrc.cet.analysis.SensorRegistry;
+import com.opensrc.cet.data.MapMarker;
 import com.opensrc.cet.data.PetState;
 import com.opensrc.cet.pet.PetEnvironment;
 import java.io.BufferedReader;
@@ -33,14 +35,17 @@ final class CampusMarkers extends View {
   private final Paint text = new Paint(Paint.ANTI_ALIAS_FLAG);
   private final Paint pins = new Paint(Paint.ANTI_ALIAS_FLAG);
   private final List<RectF> occupied = new ArrayList<>();
-  private final double[] places, placePixels, stations, stationPixels;
+  private final double[] places, placePixels;
+  /** 공용 API 1 에서 받은 센서 위치 (② SensorMapRepository). 응답이 바뀌면 setStations 로 교체 */
+  private int[] sensorNos = new int[0];
+  private double[] stations = new double[0], stationPixels = new double[0];
   private final String[] names;
   private MapLibreMap map;
   private LatLng pet;
   private PetEnvironment environment;
   private int selected;
 
-  CampusMarkers(Context context, PetState state, int sensor, PetEnvironment env) {
+  CampusMarkers(Context context, PetState state, List<MapMarker> sensors, int sensor, PetEnvironment env) {
     super(context);
     art = new PetArt(context);
     level = (int) state.level;
@@ -52,12 +57,7 @@ final class CampusMarkers extends View {
     text.setTextAlign(Paint.Align.CENTER);
     text.setStrokeJoin(Paint.Join.ROUND);
     setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
-    stations = new double[LocalPreview.POINTS.length * 2];
-    for (int i = 0; i < LocalPreview.POINTS.length; i++) {
-      stations[2*i] = LocalPreview.POINTS[i][0];
-      stations[2*i+1] = LocalPreview.POINTS[i][1];
-    }
-    stationPixels = new double[stations.length];
+    setStations(sensors);
     JSONArray features = readPlaceFeatures(context);
     names = new String[features.length()];
     places = new double[names.length * 2];
@@ -83,6 +83,21 @@ final class CampusMarkers extends View {
     } catch (IOException | JSONException e) { throw new IllegalStateException("Invalid bundled place names", e); }
   }
 
+  void setStations(List<MapMarker> sensors) {
+    int[] numbers = new int[sensors.size()];
+    double[] points = new double[numbers.length * 2];
+    for (int i = 0; i < numbers.length; i++) {
+      MapMarker m = sensors.get(i);
+      numbers[i] = m.sensorNo;
+      points[2*i] = m.latitude;
+      points[2*i+1] = m.longitude;
+    }
+    sensorNos = numbers;
+    stations = points;
+    stationPixels = new double[points.length];
+    invalidate();
+  }
+
   void attach(MapLibreMap map) { this.map = map; invalidate(); }
   void setPet(LatLng point) { pet = point; invalidate(); }
   void select(int sensor, PetEnvironment env) { selected = sensor; environment = env; invalidate(); }
@@ -92,9 +107,9 @@ final class CampusMarkers extends View {
     map.getProjection().toScreenLocations(stations, stationPixels);
     double best = 24 * dp;
     int hit = -1;
-    for (int i = 0; i < LocalPreview.SENSORS.length; i++) {
+    for (int i = 0; i < sensorNos.length; i++) {
       double d = Math.hypot(tap.x-stationPixels[i*2], tap.y-stationPixels[i*2+1]);
-      if (d <= best) { best = d; hit = LocalPreview.SENSORS[i]; }
+      if (d <= best) { best = d; hit = sensorNos[i]; }
     }
     return hit;
   }
@@ -148,12 +163,14 @@ final class CampusMarkers extends View {
     text.setTextSize(11.5f*dp);
     text.setColor(Color.WHITE);
     text.setStyle(Paint.Style.FILL);
-    for (int i=0; i<LocalPreview.SENSORS.length; i++) {
+    for (int i=0; i<sensorNos.length; i++) {
       float x=(float)stationPixels[i*2], y=(float)stationPixels[i*2+1];
       pins.setColor(Color.WHITE); c.drawCircle(x,y,15*dp,pins);
-      pins.setColor(LocalPreview.SENSORS[i]==selected ? primary : 0xff665568);
+      // SM-2: 선택 지점은 학교 색, 수업용 오픈소스 센서 5대는 청록, 나머지는 회색
+      pins.setColor(sensorNos[i]==selected ? primary
+          : SensorRegistry.isCourseSensor(sensorNos[i]) ? 0xff2b7a78 : 0xff665568);
       c.drawCircle(x,y,12.7f*dp,pins);
-      c.drawText(String.valueOf(LocalPreview.SENSORS[i]),x,y-(text.ascent()+text.descent())/2,text);
+      c.drawText(String.valueOf(sensorNos[i]),x,y-(text.ascent()+text.descent())/2,text);
     }
   }
 }

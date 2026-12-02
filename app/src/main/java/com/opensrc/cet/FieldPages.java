@@ -11,7 +11,7 @@ import java.time.Instant;
 import java.util.*;
 
 abstract class FieldPages extends Ui {
-  LocalPreview store;
+  FieldStore store;
   LinearLayout body;
   String screen;
 
@@ -91,37 +91,38 @@ abstract class FieldPages extends Ui {
               register ? "새로 등록" : "기존 닉네임 접속",
               register,
               () -> {
-                if (store.device.getBoolean("authFault", false)) {
-                  error.setText("연결 실패, 다시 시도해 주세요.");
-                  return;
-                }
-                String problem = store.enter(name.getText().toString(), register);
-                if (problem != null) {
-                  error.setText(problem);
-                  return;
-                }
-                openHome();
+                error.setText("접속 중…");
+                setEnabledAll(actions, false);
+                store.enter(
+                    name.getText().toString(),
+                    register,
+                    problem -> {
+                      if (isFinishing() || !"login".equals(screen)) return;
+                      setEnabledAll(actions, true);
+                      if (problem != null) {
+                        error.setText(problem);
+                        return;
+                      }
+                      openHome();
+                    });
               }));
     }
     gap(body, 12);
-    add(
-        body,
-        button(
-            "Lv.16 예시 계정으로 둘러보기",
-            false,
-            () -> {
-              store.enter(LocalPreview.DEMO, false);
-              openHome();
-            }));
-    gap(body, 8);
-    copy(body, "예시 계정은 먹이 112개로 시작해요.");
-    Switch fault = new Switch(this);
-    fault.setText("접속 실패 상황 시험");
-    fault.setMinHeight(dp(48));
-    fault.setChecked(store.device.getBoolean("authFault", false));
-    add(body, fault);
-    fault.setOnCheckedChangeListener(
-        (v, on) -> store.device.edit().putBoolean("authFault", on).apply());
+    copy(body, "같은 닉네임으로 다른 기기에서 접속하면 같은 펫을 이어서 키워요.");
+  }
+
+  void setEnabledAll(LinearLayout group, boolean enabled) {
+    for (int i = 0; i < group.getChildCount(); i++) group.getChildAt(i).setEnabled(enabled);
+  }
+
+  /** 서버 요청 결과로 화면을 다시 그리고, 실패면 이유를, 성공이면 message 를 띄운다 */
+  FieldStore.Done after(String message) {
+    return error -> {
+      if (isFinishing()) return;
+      render();
+      if (error != null) toast(error);
+      else if (message != null) toast(message);
+    };
   }
 
   void pet() {
@@ -145,17 +146,31 @@ abstract class FieldPages extends Ui {
     gap(c, 6);
     bar(c, (int) p.progress, (int) p.level + 1);
     gap(c, 8);
-    copy(c, "보유 먹이 " + p.foodBalance + "개   ·   " + LocalPreview.costumeName(p.equippedCostume));
+    copy(c, "보유 먹이 " + p.foodBalance + "개   ·   " + FieldStore.costumeName(p.equippedCostume));
     gap(c, 8);
+    TextView[] feedButton = new TextView[1];
     TextView feed =
         button(
             "먹이 1개 주기",
             true,
             () -> {
-              store.feed();
-              PetState next = store.state().pet;
-              change(next.level > p.level ? "레벨 업! Lv." + next.level : "먹이를 1개 먹었어요.");
+              inactive(feedButton[0]);
+              store.feed(
+                  error -> {
+                    if (isFinishing()) return;
+                    render();
+                    if (error != null) {
+                      toast(error);
+                      return;
+                    }
+                    PetState next = store.state().pet;
+                    toast(
+                        next.stage != p.stage
+                            ? "진화했어요! " + stage(next.stage) + " Lv." + next.level
+                            : next.level > p.level ? "레벨 업! Lv." + next.level : "먹이를 1개 먹었어요.");
+                  });
             });
+    feedButton[0] = feed;
     if (p.foodBalance < 1) inactive(feed);
     add(c, feed);
     heading(body, "승인된 수집 기여");
@@ -190,13 +205,13 @@ abstract class FieldPages extends Ui {
     gap(body, 10);
     scene(body, p, 110);
     gap(body, 8);
-    copy(body, "현재 착용  ·  " + LocalPreview.costumeName(p.equippedCostume));
+    copy(body, "현재 착용  ·  " + FieldStore.costumeName(p.equippedCostume));
     for (String code : Costumes.ALL) {
       gap(body, 8);
       LinearLayout c = card(body), r = row();
       add(c, r);
       boolean owned = p.ownedCostumes.contains(code), wear = code.equals(p.equippedCostume);
-      TextView name = txt(LocalPreview.costumeName(code), 18, ink, true);
+      TextView name = txt(FieldStore.costumeName(code), 18, ink, true);
       android.graphics.drawable.Drawable icon = getDrawable(PetArt.costumeResource(code));
       icon.setBounds(0, 0, dp(32), dp(28));
       name.setCompoundDrawablePadding(dp(10));
@@ -206,10 +221,7 @@ abstract class FieldPages extends Ui {
           button(
               wear ? "벗기기" : owned ? "착용" : "미보유",
               false,
-              () -> {
-                store.equip(wear ? null : code);
-                change(wear ? "장식을 벗었어요." : "장식을 착용했어요.");
-              });
+              () -> store.equip(wear ? null : code, after(wear ? "장식을 벗었어요." : "장식을 착용했어요.")));
       if (!owned) inactive(b);
       r.addView(b);
     }
@@ -245,26 +257,23 @@ abstract class FieldPages extends Ui {
         button(
             "먹이 " + p.nextDrawCost + "개로 뽑기",
             true,
-            () -> {
-              String code = store.draw();
-              if (code == null) {
-                render();
+            () -> store.draw((code, problem) -> {
+              if (isFinishing()) return;
+              render();
+              if (problem != null) {
+                toast(problem);
                 return;
               }
-              render();
               new AlertDialog.Builder(this)
                   .setIcon(PetArt.costumeResource(code))
-                  .setTitle(LocalPreview.costumeName(code) + " 획득")
+                  .setTitle(FieldStore.costumeName(code) + " 획득")
                   .setMessage("스킨 도감에 새 장식을 추가했어요.")
                   .setPositiveButton(
                       "지금 착용",
-                      (d, w) -> {
-                        store.equip(code);
-                        change("새 장식을 착용했어요.");
-                      })
+                      (d, w) -> store.equip(code, after("새 장식을 착용했어요.")))
                   .setNegativeButton("닫기", null)
                   .show();
-            });
+            }));
     if (error != null) inactive(b);
     add(c, b);
     gap(body, 10);
@@ -273,16 +282,30 @@ abstract class FieldPages extends Ui {
 
   void ranking() {
     page("탐사대 랭킹");
-    PetRanking.Result r = store.ranking();
+    Ranking r = store.ranking();
+    if (r == null) {
+      copy(body, "랭킹을 불러오는 중이에요…");
+      store.loadRanking(
+          error -> {
+            if (isFinishing() || !"rank".equals(screen)) return;
+            if (error == null) render();
+            else {
+              body.removeAllViews();
+              copy(body, error);
+              add(body, button("다시 시도", true, this::render));
+            }
+          });
+      return;
+    }
     LinearLayout me = card(body);
     eyebrow(me, "내 순위");
     gap(me, 6);
     add(me, txt(r.me.rank + "위   " + r.me.nickname, 22, primary, true));
     heading(body, "상위 50명");
-    copy(body, "이 기기의 계정과 연습 대원으로 계산한 순위예요.");
+    copy(body, "레벨과 진행도가 같으면 같은 순위예요.");
     gap(body, 8);
     LinearLayout list = card(body);
-    for (PetRanking.Row entry : r.top) {
+    for (RankRow entry : r.top) {
       TextView v =
           txt(
               entry.rank
@@ -449,7 +472,7 @@ abstract class FieldPages extends Ui {
               }
               openHome();
               go("pet");
-              reward("현장 피드백 승인 · 먹이 +5");
+              reward("모의 피드백 저장 · 서버 전송 안 함");
             }));
   }
 

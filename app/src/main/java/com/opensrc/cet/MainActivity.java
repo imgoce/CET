@@ -10,12 +10,15 @@ import android.os.*;
 import android.view.*;
 import android.widget.*;
 import com.opensrc.cet.data.*;
+import com.opensrc.cet.map.SensorMapRepository;
+import com.opensrc.cet.results.SiteResultsActivity;
 import org.maplibre.android.geometry.LatLng;
 import java.time.*;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
 
-public final class MainActivity extends FieldPages implements LocationListener {
+public final class MainActivity extends FieldPages
+    implements LocationListener, SensorMapRepository.Listener {
   private final Deque<String> history = new ArrayDeque<>();
   private final PreviewScan scan = new PreviewScan();
   private final Handler handler = new Handler(Looper.getMainLooper());
@@ -48,6 +51,7 @@ public final class MainActivity extends FieldPages implements LocationListener {
   private boolean expanded, foreground;
   private PopupWindow menuPopup;
   private Location lastFix;
+  private String pending = "home";
   private LocationManager locations;
   static final DateTimeFormatter CLOCK =
       DateTimeFormatter.ofPattern("HH:mm", Locale.KOREA).withZone(ZoneId.of("Asia/Seoul"));
@@ -63,13 +67,19 @@ public final class MainActivity extends FieldPages implements LocationListener {
   @Override
   public void onCreate(Bundle state) {
     super.onCreate(state);
-    store = new LocalPreview(this);
+    store = new FieldStore(this);
+    store.setOnChange(this::onStoreChanged);
     locations = (LocationManager) getSystemService(LOCATION_SERVICE);
     screen = store.id == null ? "login" : "home";
     if (state != null && store.id != null) {
       screen = state.getString("page", "home");
       ArrayList<String> saved = state.getStringArrayList("history");
       if (saved != null) history.addAll(saved);
+    }
+    // 저장된 계정이 있으면 팀 DB 에서 최신 펫 상태를 받은 뒤 화면을 연다 (US-2-2)
+    if (store.id != null && !store.loaded()) {
+      pending = "loading".equals(screen) ? "home" : screen;
+      screen = "loading";
     }
     if (state != null) {
       mapState = state.getBundle("mapState");
@@ -92,6 +102,11 @@ public final class MainActivity extends FieldPages implements LocationListener {
     super.onStart();
     foreground = true;
     handler.post(pulse);
+    // SM-1: 공용 API 1 즉시 요청 + 5분마다, 음영 목록 30초마다
+    store.sensorMap().addListener(this);
+    store.sensorMap().start();
+    store.loadEnvironment();
+    if (store.loaded()) store.refreshUser(error -> { if (error == null) onStoreChanged(); });
     if (map != null) map.start();
     listenGps();
   }
@@ -100,6 +115,8 @@ public final class MainActivity extends FieldPages implements LocationListener {
   protected void onStop() {
     foreground = false;
     handler.removeCallbacks(pulse);
+    store.sensorMap().stop();
+    store.sensorMap().removeListener(this);
     stopScan();
     stopGps();
     if (map != null) map.stop();
@@ -141,9 +158,53 @@ public final class MainActivity extends FieldPages implements LocationListener {
     super.onDestroy();
   }
 
+  /** 선택 지점 환경값이나 펫 상태가 서버에서 도착했을 때 */
+  private void onStoreChanged() {
+    if (isFinishing() || isDestroyed()) return;
+    if ("home".equals(screen)) {
+      if (map != null) map.select(store.selected(), store.petEnvironment());
+      drawSheet();
+    } else if ("pet".equals(screen) || "catalog".equals(screen) || "draw".equals(screen)) {
+      render();
+    }
+  }
+
+  @Override
+  public void onSensorMapChanged() {
+    if (map != null) map.setStations(store.markers());
+  }
+
+  private void loading() {
+    page("탐사대 접속");
+    gap(body, 12);
+    TextView status = txt("펫 정보를 불러오는 중이에요…", 18, ink, true);
+    add(body, status);
+    store.refreshUser(
+        error -> {
+          if (isFinishing() || !"loading".equals(screen)) return;
+          if (error == null) {
+            screen = pending;
+            render();
+            return;
+          }
+          body.removeAllViews();
+          add(body, txt(error, 17, ink, true));
+          gap(body, 10);
+          add(body, button("다시 시도", true, this::render));
+          gap(body, 8);
+          add(body, button("다른 닉네임으로 접속", false, () -> {
+            store.logout();
+            history.clear();
+            screen = "login";
+            render();
+          }));
+        });
+  }
+
   @Override
   void go(String next) {
     if (next.equals(screen)) return;
+    if ("rank".equals(next)) store.forgetRanking();
     history.push(screen);
     screen = next;
     expanded = false;
@@ -182,6 +243,9 @@ public final class MainActivity extends FieldPages implements LocationListener {
       case "login":
         login();
         break;
+      case "loading":
+        loading();
+        break;
       case "pet":
         pet();
         break;
@@ -213,7 +277,7 @@ public final class MainActivity extends FieldPages implements LocationListener {
     setContentView(R.layout.page);
     body = findViewById(R.id.body);
     LinearLayout top = findViewById(R.id.toolbar);
-    if (!"login".equals(screen)) {
+    if (!"login".equals(screen) && !"loading".equals(screen)) {
       TextView back = button("‹", false, this::onBackPressed);
       back.setTextSize(24);
       back.setContentDescription("뒤로");
@@ -221,7 +285,8 @@ public final class MainActivity extends FieldPages implements LocationListener {
       gap(top, 10);
     }
     weighted(top, txt(title, 20, ink, true));
-    smallTag(top, "로컬 시연");
+    // 실제 BLE 수집 코드가 들어오기 전까지 수집·피드백은 기기 안의 모의 기록이다
+    if ("scan".equals(screen) || "feedback".equals(screen)) smallTag(top, "모의 시연");
   }
 
   private void home() {
@@ -239,7 +304,7 @@ public final class MainActivity extends FieldPages implements LocationListener {
     TextView petButton = button("내 펫  Lv." + user.pet.level + "  ›", false, () -> go("pet"));
     head.addView(petButton);
     LinearLayout zoom = findViewById(R.id.zoom);
-    map = new CampusMap(mapHost, mapState, following, user.pet, store.selected(),
+    map = new CampusMap(mapHost, mapState, following, user.pet, store.markers(), store.selected(),
         store.petEnvironment(), this::selectSensor, () -> {
           following = false;
           updateLocationTag();
@@ -286,9 +351,9 @@ public final class MainActivity extends FieldPages implements LocationListener {
       menuPopup.dismiss();
       return;
     }
-    String[] names = {"스킨 도감", "뽑기", "피드백", "설정"},
-        pages = {"catalog", "draw", "feedback", "settings"};
-    int[] icons = {R.drawable.book, R.drawable.star, R.drawable.chat, R.drawable.sliders};
+    String[] names = {"스킨 도감", "뽑기", "피드백", "환경 개선 결과", "설정"},
+        pages = {"catalog", "draw", "feedback", "results", "settings"};
+    int[] icons = {R.drawable.book, R.drawable.star, R.drawable.chat, R.drawable.book, R.drawable.sliders};
     LinearLayout panel = column();
     pad(panel, 5, 5);
     for (int i = 0; i < names.length; i++) {
@@ -299,7 +364,9 @@ public final class MainActivity extends FieldPages implements LocationListener {
               false,
               () -> {
                 menuPopup.dismiss();
-                go(dest);
+                // ② 이승찬: 지점·시간대별 환경 개선 결과 (AG-4~6)
+                if ("results".equals(dest)) startActivity(SiteResultsActivity.createIntent(this, null));
+                else go(dest);
               });
       item.setBackground(shape(WHITE, 12, false));
       Drawable icon = getDrawable(icons[i]);
@@ -374,11 +441,17 @@ public final class MainActivity extends FieldPages implements LocationListener {
   }
 
   private void chooseSite() {
-    String[] names = new String[LocalPreview.SENSORS.length];
-    for (int i = 0; i < names.length; i++) names[i] = "센서 " + LocalPreview.SENSORS[i];
+    List<MapMarker> all = store.markers();
+    if (all.isEmpty()) {
+      toast("센서 목록을 불러오는 중이에요. 잠시 후 다시 눌러 주세요.");
+      store.sensorMap().refreshMarkers();
+      return;
+    }
+    String[] names = new String[all.size()];
+    for (int i = 0; i < names.length; i++) names[i] = "센서 " + all.get(i).sensorNo;
     new AlertDialog.Builder(this)
         .setTitle("관측 지점 선택")
-        .setItems(names, (d, w) -> selectSensor(LocalPreview.SENSORS[w]))
+        .setItems(names, (d, w) -> selectSensor(all.get(w).sensorNo))
         .show();
   }
 
@@ -692,7 +765,7 @@ public final class MainActivity extends FieldPages implements LocationListener {
             }));
     heading(body, "계정");
     LinearLayout ac = card(body);
-    add(ac, txt(store.state().nickname + "   ·   이 기기에 저장", 16, ink, true));
+    add(ac, txt(store.state().nickname + "   ·   팀 DB에 저장", 16, ink, true));
     gap(ac, 8);
     add(
         ac,

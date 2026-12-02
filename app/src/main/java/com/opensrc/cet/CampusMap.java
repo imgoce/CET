@@ -6,8 +6,10 @@ import android.os.Bundle;
 import android.view.Gravity;
 import android.widget.FrameLayout;
 import android.widget.TextView;
+import com.opensrc.cet.data.MapMarker;
 import com.opensrc.cet.data.PetState;
 import com.opensrc.cet.pet.PetEnvironment;
+import java.util.List;
 import java.util.Objects;
 import java.util.function.IntConsumer;
 import org.maplibre.android.MapLibre;
@@ -33,14 +35,14 @@ final class CampusMap {
   private LatLng fix;
   private boolean following, started, resumed, closed;
 
-  CampusMap(FrameLayout host, Bundle previous, boolean follow, PetState state,
+  CampusMap(FrameLayout host, Bundle previous, boolean follow, PetState state, List<MapMarker> sensors,
       int sensor, PetEnvironment env, IntConsumer onStation, Runnable onExplore) {
     Context context = host.getContext();
     MapLibre.getInstance(context);
     this.onStation = onStation;
     this.onExplore = onExplore;
     this.following = follow;
-    markers = new CampusMarkers(context, state, sensor, env);
+    markers = new CampusMarkers(context, state, sensors, sensor, env);
     density = context.getResources().getDisplayMetrics().density;
     MapLibreMapOptions options = MapLibreMapOptions.createFromAttributes(context)
         .camera(new CameraPosition.Builder().target(CENTER).zoom(16.3).build())
@@ -105,6 +107,8 @@ final class CampusMap {
   }
 
   void select(int sensor, PetEnvironment env) { markers.select(sensor, env); }
+
+  void setStations(List<MapMarker> sensors) { markers.setStations(sensors); }
 
   void setPosition(LatLng point) {
     if (Objects.equals(fix, point)) return;
