@@ -1,0 +1,43 @@
+{
+    "logs": [
+        {
+            "outputFile": "com.opensrc.cet.app-mergeDebugResources-18:/values-ca/values-ca.xml",
+            "map": [
+                {
+                    "source": "C:\\Users\\jung1\\.gradle\\caches\\8.9\\transforms\\b9c6732e9686f31a9de388ec506b57b7\\transformed\\core-1.13.1\\res\\values-ca\\values-ca.xml",
+                    "from": {
+                        "startLines": "2,3,4,5,6,7,8,9",
+                        "startColumns": "4,4,4,4,4,4,4,4",
+                        "startOffsets": "55,151,253,352,449,555,660,786",
+                        "endColumns": "95,101,98,96,105,104,125,100",
+                        "endOffsets": "146,248,347,444,550,655,781,882"
+                    },
+                    "to": {
+                        "startLines": "2,3,4,5,6,7,8,15",
+                        "startColumns": "4,4,4,4,4,4,4,4",
+                        "startOffsets": "55,151,253,352,449,555,660,1573",
+                        "endColumns": "95,101,98,96,105,104,125,100",
+                        "endOffsets": "146,248,347,444,550,655,781,1669"
+                    }
+                },
+                {
+                    "source": "C:\\Users\\jung1\\.gradle\\caches\\8.9\\transforms\\04e8da74323dcd8246ebfd9d12622025\\transformed\\android-sdk-11.13.5\\res\\values-ca\\values-ca.xml",
+                    "from": {
+                        "startLines": "2,3,4,5,6,7",
+                        "startColumns": "4,4,4,4,4,4",
+                        "startOffsets": "55,133,269,401,566,686",
+                        "endColumns": "77,135,131,164,119,155",
+                        "endOffsets": "128,264,396,561,681,837"
+                    },
+                    "to": {
+                        "startLines": "9,10,11,12,13,14",
+                        "startColumns": "4,4,4,4,4,4",
+                        "startOffsets": "786,864,1000,1132,1297,1417",
+                        "endColumns": "77,135,131,164,119,155",
+                        "endOffsets": "859,995,1127,1292,1412,1568"
+                    }
+                }
+            ]
+        }
+    ]
+}

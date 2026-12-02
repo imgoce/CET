@@ -1,0 +1,54 @@
+[
+    {
+        "merged": "com.opensrc.cet.app-debug-20:/drawable-nodpi_uwang_base.png.flat",
+        "source": "com.opensrc.cet.app-main-22:/drawable-nodpi/uwang_base.png"
+    },
+    {
+        "merged": "com.opensrc.cet.app-debug-20:/layout_page.xml.flat",
+        "source": "com.opensrc.cet.app-main-22:/layout/page.xml"
+    },
+    {
+        "merged": "com.opensrc.cet.app-debug-20:/drawable_costume_sprout.xml.flat",
+        "source": "com.opensrc.cet.app-main-22:/drawable/costume_sprout.xml"
+    },
+    {
+        "merged": "com.opensrc.cet.app-debug-20:/drawable_book.xml.flat",
+        "source": "com.opensrc.cet.app-main-22:/drawable/book.xml"
+    },
+    {
+        "merged": "com.opensrc.cet.app-debug-20:/layout-land_home.xml.flat",
+        "source": "com.opensrc.cet.app-main-22:/layout-land/home.xml"
+    },
+    {
+        "merged": "com.opensrc.cet.app-debug-20:/drawable_menu_lines.xml.flat",
+        "source": "com.opensrc.cet.app-main-22:/drawable/menu_lines.xml"
+    },
+    {
+        "merged": "com.opensrc.cet.app-debug-20:/drawable_star.xml.flat",
+        "source": "com.opensrc.cet.app-main-22:/drawable/star.xml"
+    },
+    {
+        "merged": "com.opensrc.cet.app-debug-20:/drawable_costume_crown.xml.flat",
+        "source": "com.opensrc.cet.app-main-22:/drawable/costume_crown.xml"
+    },
+    {
+        "merged": "com.opensrc.cet.app-debug-20:/drawable_costume_star.xml.flat",
+        "source": "com.opensrc.cet.app-main-22:/drawable/costume_star.xml"
+    },
+    {
+        "merged": "com.opensrc.cet.app-debug-20:/drawable_costume_ribbon.xml.flat",
+        "source": "com.opensrc.cet.app-main-22:/drawable/costume_ribbon.xml"
+    },
+    {
+        "merged": "com.opensrc.cet.app-debug-20:/drawable_sliders.xml.flat",
+        "source": "com.opensrc.cet.app-main-22:/drawable/sliders.xml"
+    },
+    {
+        "merged": "com.opensrc.cet.app-debug-20:/layout_home.xml.flat",
+        "source": "com.opensrc.cet.app-main-22:/layout/home.xml"
+    },
+    {
+        "merged": "com.opensrc.cet.app-debug-20:/drawable_chat.xml.flat",
+        "source": "com.opensrc.cet.app-main-22:/drawable/chat.xml"
+    }
+]

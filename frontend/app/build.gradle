@@ -1,0 +1,22 @@
+plugins { id 'com.android.application' version '8.7.3' }
+android {
+    namespace 'com.opensrc.cet'
+    compileSdk 35
+    buildToolsVersion '35.0.0'
+    defaultConfig {
+        applicationId 'com.opensrc.cet.uipreview.v4_1'
+        minSdk 26
+        targetSdk 34
+        versionCode 5
+        versionName '4.1-offline'
+    }
+    packaging { jniLibs { useLegacyPackaging = true } }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_11
+        targetCompatibility JavaVersion.VERSION_11
+    }
+}
+
+dependencies {
+    implementation 'org.maplibre.gl:android-sdk:11.13.5'
+}

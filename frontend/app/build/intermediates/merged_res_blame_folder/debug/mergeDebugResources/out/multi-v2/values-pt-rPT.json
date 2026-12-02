@@ -1,0 +1,43 @@
+{
+    "logs": [
+        {
+            "outputFile": "com.opensrc.cet.app-mergeDebugResources-18:/values-pt-rPT/values-pt-rPT.xml",
+            "map": [
+                {
+                    "source": "C:\\Users\\jung1\\.gradle\\caches\\8.9\\transforms\\b9c6732e9686f31a9de388ec506b57b7\\transformed\\core-1.13.1\\res\\values-pt-rPT\\values-pt-rPT.xml",
+                    "from": {
+                        "startLines": "2,3,4,5,6,7,8,9",
+                        "startColumns": "4,4,4,4,4,4,4,4",
+                        "startOffsets": "55,152,254,353,453,560,666,787",
+                        "endColumns": "96,101,98,99,106,105,120,100",
+                        "endOffsets": "147,249,348,448,555,661,782,883"
+                    },
+                    "to": {
+                        "startLines": "2,3,4,5,6,7,8,16",
+                        "startColumns": "4,4,4,4,4,4,4,4",
+                        "startOffsets": "55,152,254,353,453,560,666,1722",
+                        "endColumns": "96,101,98,99,106,105,120,100",
+                        "endOffsets": "147,249,348,448,555,661,782,1818"
+                    }
+                },
+                {
+                    "source": "C:\\Users\\jung1\\.gradle\\caches\\8.9\\transforms\\04e8da74323dcd8246ebfd9d12622025\\transformed\\android-sdk-11.13.5\\res\\values-pt-rPT\\values-pt-rPT.xml",
+                    "from": {
+                        "startLines": "2,3,4,5,6,7,8",
+                        "startColumns": "4,4,4,4,4,4,4",
+                        "startOffsets": "55,217,295,432,550,722,853",
+                        "endColumns": "161,77,136,117,171,130,136",
+                        "endOffsets": "212,290,427,545,717,848,985"
+                    },
+                    "to": {
+                        "startLines": "9,10,11,12,13,14,15",
+                        "startColumns": "4,4,4,4,4,4,4",
+                        "startOffsets": "787,949,1027,1164,1282,1454,1585",
+                        "endColumns": "161,77,136,117,171,130,136",
+                        "endOffsets": "944,1022,1159,1277,1449,1580,1717"
+                    }
+                }
+            ]
+        }
+    ]
+}

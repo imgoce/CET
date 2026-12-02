@@ -1,0 +1,316 @@
+{
+  "version": 8,
+  "name": "개신캠퍼스",
+  "sources": {
+    "campus": {
+      "type": "geojson",
+      "data": "asset://campus/basemap.geojson",
+      "maxzoom": 19,
+      "tolerance": 0.2
+    }
+  },
+  "layers": [
+    {
+      "id": "paper",
+      "type": "background",
+      "paint": {
+        "background-color": "#f4f0e8"
+      }
+    },
+    {
+      "id": "campus",
+      "type": "fill",
+      "source": "campus",
+      "filter": [
+        "==",
+        "kind",
+        "campus"
+      ],
+      "paint": {
+        "fill-color": "#f7f6ec"
+      }
+    },
+    {
+      "id": "green",
+      "type": "fill",
+      "source": "campus",
+      "filter": [
+        "==",
+        "kind",
+        "green"
+      ],
+      "paint": {
+        "fill-color": "#c4dcc2"
+      }
+    },
+    {
+      "id": "sport",
+      "type": "fill",
+      "source": "campus",
+      "filter": [
+        "==",
+        "kind",
+        "sport"
+      ],
+      "paint": {
+        "fill-color": "#b8d4be",
+        "fill-outline-color": "#a2c4a9"
+      }
+    },
+    {
+      "id": "parking",
+      "type": "fill",
+      "source": "campus",
+      "filter": [
+        "==",
+        "kind",
+        "parking"
+      ],
+      "paint": {
+        "fill-color": "#e5e2d9"
+      }
+    },
+    {
+      "id": "plaza",
+      "type": "fill",
+      "source": "campus",
+      "filter": [
+        "==",
+        "kind",
+        "plaza"
+      ],
+      "paint": {
+        "fill-color": "#ece3d9"
+      }
+    },
+    {
+      "id": "water",
+      "type": "fill",
+      "source": "campus",
+      "filter": [
+        "==",
+        "kind",
+        "water"
+      ],
+      "paint": {
+        "fill-color": "#add4df"
+      }
+    },
+    {
+      "id": "streams",
+      "type": "line",
+      "source": "campus",
+      "filter": [
+        "==",
+        "kind",
+        "stream"
+      ],
+      "layout": {
+        "line-cap": "round",
+        "line-join": "round"
+      },
+      "paint": {
+        "line-color": "#9cccd7",
+        "line-width": [
+          "interpolate",
+          [
+            "exponential",
+            1.55
+          ],
+          [
+            "zoom"
+          ],
+          14,
+          1.1612903225806452,
+          15,
+          1.8,
+          19,
+          8
+        ]
+      }
+    },
+    {
+      "id": "major-edge",
+      "type": "line",
+      "source": "campus",
+      "filter": [
+        "==",
+        "kind",
+        "major"
+      ],
+      "layout": {
+        "line-cap": "round",
+        "line-join": "round"
+      },
+      "paint": {
+        "line-color": "#d3c4a9",
+        "line-width": [
+          "interpolate",
+          [
+            "exponential",
+            1.55
+          ],
+          [
+            "zoom"
+          ],
+          14,
+          4.193548387096774,
+          15,
+          6.5,
+          19,
+          39
+        ]
+      }
+    },
+    {
+      "id": "street-edge",
+      "type": "line",
+      "source": "campus",
+      "filter": [
+        "==",
+        "kind",
+        "street"
+      ],
+      "layout": {
+        "line-cap": "round",
+        "line-join": "round"
+      },
+      "paint": {
+        "line-color": "#d7cfc3",
+        "line-width": [
+          "interpolate",
+          [
+            "exponential",
+            1.55
+          ],
+          [
+            "zoom"
+          ],
+          14,
+          2.451612903225806,
+          15,
+          3.8,
+          19,
+          26
+        ]
+      }
+    },
+    {
+      "id": "main-roads",
+      "type": "line",
+      "source": "campus",
+      "filter": [
+        "==",
+        "kind",
+        "major"
+      ],
+      "layout": {
+        "line-cap": "round",
+        "line-join": "round"
+      },
+      "paint": {
+        "line-color": "#ffefd2",
+        "line-width": [
+          "interpolate",
+          [
+            "exponential",
+            1.55
+          ],
+          [
+            "zoom"
+          ],
+          14,
+          3.1612903225806455,
+          15,
+          4.9,
+          19,
+          35
+        ]
+      }
+    },
+    {
+      "id": "campus-roads",
+      "type": "line",
+      "source": "campus",
+      "filter": [
+        "==",
+        "kind",
+        "street"
+      ],
+      "layout": {
+        "line-cap": "round",
+        "line-join": "round"
+      },
+      "paint": {
+        "line-color": "#fffdf5",
+        "line-width": [
+          "interpolate",
+          [
+            "exponential",
+            1.55
+          ],
+          [
+            "zoom"
+          ],
+          14,
+          1.5483870967741935,
+          15,
+          2.4,
+          19,
+          23
+        ]
+      }
+    },
+    {
+      "id": "walking-paths",
+      "type": "line",
+      "source": "campus",
+      "filter": [
+        "==",
+        "kind",
+        "walk"
+      ],
+      "layout": {
+        "line-cap": "round",
+        "line-join": "round"
+      },
+      "paint": {
+        "line-color": "#c9ac96",
+        "line-width": [
+          "interpolate",
+          [
+            "exponential",
+            1.55
+          ],
+          [
+            "zoom"
+          ],
+          14,
+          0.8064516129032258,
+          15,
+          1.25,
+          19,
+          4
+        ],
+        "line-dasharray": [
+          2,
+          1.4
+        ]
+      }
+    },
+    {
+      "id": "building",
+      "type": "fill",
+      "source": "campus",
+      "filter": [
+        "==",
+        "kind",
+        "building"
+      ],
+      "paint": {
+        "fill-color": "#dfd3cd",
+        "fill-outline-color": "#baaba5"
+      }
+    }
+  ]
+}

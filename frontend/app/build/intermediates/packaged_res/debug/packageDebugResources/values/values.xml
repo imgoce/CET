@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="cbnu_error">#942C46</color>
+    <color name="cbnu_ink">#30252C</color>
+    <color name="cbnu_line">#E4D7DE</color>
+    <color name="cbnu_map_label_bg">#EBFFFAFB</color>
+    <color name="cbnu_muted">#695A62</color>
+    <color name="cbnu_paper">#FFFAFB</color>
+    <color name="cbnu_primary">#B92454</color>
+    <color name="cbnu_ripple">#26B92454</color>
+    <item name="humidity_dry" type="id"/>
+    <item name="humidity_high" type="id"/>
+    <item name="humidity_ok" type="id"/>
+    <item name="issue_none" type="id"/>
+    <item name="issue_odor" type="id"/>
+    <item name="issue_other" type="id"/>
+    <item name="issue_seat" type="id"/>
+    <item name="issue_shade" type="id"/>
+    <item name="issue_wind" type="id"/>
+    <item name="memo_field" type="id"/>
+    <item name="nickname_field" type="id"/>
+    <item name="temp_cold" type="id"/>
+    <item name="temp_hot" type="id"/>
+    <item name="temp_ok" type="id"/>
+    <style name="AppTheme" parent="android:style/Theme.Material.Light.NoActionBar">
+    <item name="android:fontFamily">sans</item>
+    <item name="android:colorAccent">@color/cbnu_primary</item>
+    <item name="android:statusBarColor">@color/cbnu_paper</item>
+    <item name="android:navigationBarColor">@color/cbnu_paper</item>
+    <item name="android:windowLightStatusBar">true</item>
+    <item name="android:windowLightNavigationBar">true</item>
+    <item name="android:windowBackground">@color/cbnu_paper</item>
+    <item name="android:windowActionModeOverlay">true</item>
+  </style>
+</resources>
