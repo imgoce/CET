@@ -433,7 +433,6 @@ abstract class FieldPages extends Ui {
     msg.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
     add(body, msg);
     gap(body, 8);
-    UUID collection = UUID.fromString(store.account.getString("receipt", ""));
     add(
         body,
         button(
@@ -459,8 +458,10 @@ abstract class FieldPages extends Ui {
               FeedbackInput f =
                   new FeedbackInput(
                       UUID.randomUUID(),
-                      collection,
                       store.id,
+                      store.receiptSensor(),
+                      store.receiptDate(),
+                      store.receiptSlot(),
                       FeltTemp.values()[a],
                       FeltHumidity.values()[b],
                       selected,

@@ -7,6 +7,7 @@ import com.opensrc.cet.data.FeltHumidity;
 import com.opensrc.cet.data.FeltTemp;
 import com.opensrc.cet.data.Issue;
 import com.opensrc.cet.data.Sample;
+import com.opensrc.cet.data.SlotResponseCount;
 
 import org.junit.Test;
 
@@ -38,13 +39,13 @@ public class SlotChartModelTest {
         samples.add(new Sample(18, at(16), 14.0, null));
         samples.add(new Sample(18, at(19), 12.5, null));
         List<FeedbackRow> feedbacks = new ArrayList<>();
-        feedbacks.add(new FeedbackRow(UUID.randomUUID(), 18, at(9), FeltTemp.COLD, FeltHumidity.OK,
+        feedbacks.add(new FeedbackRow(UUID.randomUUID(), 18, AS_OF, 9, FeltTemp.COLD, FeltHumidity.OK,
                 Collections.singletonList(Issue.NONE)));
-        feedbacks.add(new FeedbackRow(UUID.randomUUID(), 18, at(9), FeltTemp.OK, FeltHumidity.OK,
+        feedbacks.add(new FeedbackRow(UUID.randomUUID(), 18, AS_OF, 9, FeltTemp.OK, FeltHumidity.OK,
                 Collections.singletonList(Issue.NONE)));
 
         List<SiteSlot<Issue>> slots = SiteResults.site(
-                SiteResults.aggregate(AS_OF, new AnalysisInputs(samples, feedbacks)), 18).slots;
+                SiteResults.aggregate(AS_OF, new AnalysisInputs(samples, feedbacks, Collections.<SlotResponseCount>emptyList())), 18).slots;
         SlotChartModel chart = SlotChartModel.of(slots);
 
         assertEquals(4, chart.points.size());
@@ -71,7 +72,7 @@ public class SlotChartModelTest {
     @Test
     public void ag6_noDataAtAll() {
         List<SiteSlot<Issue>> slots = SiteResults.site(SiteResults.aggregate(AS_OF,
-                new AnalysisInputs(Collections.<Sample>emptyList(), Collections.<FeedbackRow>emptyList())), 1).slots;
+                new AnalysisInputs(Collections.<Sample>emptyList(), Collections.<FeedbackRow>emptyList(), Collections.<SlotResponseCount>emptyList())), 1).slots;
         SlotChartModel chart = SlotChartModel.of(slots);
         assertTrue(chart.isEmpty());
         assertNull(chart.tempAxisMin);
@@ -83,7 +84,7 @@ public class SlotChartModelTest {
     public void ag6_singleTemperatureIsCentered() {
         List<Sample> samples = Collections.singletonList(new Sample(18, at(13), 20.0, null));
         List<SiteSlot<Issue>> slots = SiteResults.site(SiteResults.aggregate(AS_OF,
-                new AnalysisInputs(samples, Collections.<FeedbackRow>emptyList())), 18).slots;
+                new AnalysisInputs(samples, Collections.<FeedbackRow>emptyList(), Collections.<SlotResponseCount>emptyList())), 18).slots;
         SlotChartModel chart = SlotChartModel.of(slots);
         assertEquals(0.5, chart.points.get(1).tempFraction, 1e-9);
     }

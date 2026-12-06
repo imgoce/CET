@@ -40,7 +40,9 @@ public final class SiteResults {
         return SiteAggregator.<Sample, FeedbackRow, Issue>aggregateSites(asOfDate,
                 inputs.samples, inputs.feedbacks,
                 (a, s) -> a.addSample(s.sensorNo, s.measuredAt, s.temperatureC, s.humidityRh),
-                (a, f) -> a.addFeedback(f.feedbackId, f.sensorNo, f.collectedAt,
+                // v1.5.1-r3: FeedbackRow 에 collectedAt 이 없어 시간대 시작 시각(KST)을 대표 시각으로 넘긴다
+                (a, f) -> a.addFeedback(f.feedbackId, f.sensorNo,
+                        f.collectionDate.atTime(f.slotStartHour, 0).atZone(KST).toInstant(),
                         f.feltTemp.name(), f.feltHumidity.name(), f.issues));
     }
 

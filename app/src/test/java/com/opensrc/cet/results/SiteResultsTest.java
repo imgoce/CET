@@ -7,6 +7,7 @@ import com.opensrc.cet.data.FeltHumidity;
 import com.opensrc.cet.data.FeltTemp;
 import com.opensrc.cet.data.Issue;
 import com.opensrc.cet.data.Sample;
+import com.opensrc.cet.data.SlotResponseCount;
 
 import org.junit.Test;
 
@@ -35,7 +36,8 @@ public class SiteResultsTest {
     }
 
     private void feedback(int sensor, int daysAgo, int hour, FeltTemp t, FeltHumidity h, Issue... issues) {
-        feedbacks.add(new FeedbackRow(UUID.randomUUID(), sensor, at(daysAgo, hour), t, h, Arrays.asList(issues)));
+        feedbacks.add(new FeedbackRow(UUID.randomUUID(), sensor, AS_OF.minusDays(daysAgo),
+                9 + (hour - 9) / 3 * 3, t, h, Arrays.asList(issues)));
     }
 
     private void comfortable(int sensor, int daysAgo, int hour) {
@@ -43,7 +45,7 @@ public class SiteResultsTest {
     }
 
     private List<SiteSlot<Issue>> slots() {
-        return SiteResults.aggregate(AS_OF, new AnalysisInputs(samples, feedbacks));
+        return SiteResults.aggregate(AS_OF, new AnalysisInputs(samples, feedbacks, Collections.<SlotResponseCount>emptyList()));
     }
 
     private SiteSlot<Issue> slot(int sensor, int startHour) {

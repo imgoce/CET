@@ -320,6 +320,26 @@ final class FieldStore {
         .apply();
   }
 
+  // 계약 v1.5.1-r3 §09: 피드백 단위 = (센서, KST 수집일, 3시간대 9·12·15·18시)
+  int receiptSensor() {
+    return account.getInt("receiptSensor", 0);
+  }
+
+  LocalDate receiptDate() {
+    return Instant.ofEpochSecond(account.getLong("receiptAt", 0))
+        .atZone(ZoneId.of("Asia/Seoul"))
+        .toLocalDate();
+  }
+
+  /** 9·12·15·18, 시간대 밖이면 -1 */
+  int receiptSlot() {
+    int h =
+        Instant.ofEpochSecond(account.getLong("receiptAt", 0))
+            .atZone(ZoneId.of("Asia/Seoul"))
+            .getHour();
+    return h < 9 || h >= 21 ? -1 : 9 + (h - 9) / 3 * 3;
+  }
+
   private String day() {
     return "submitted." + LocalDate.now(ZoneId.of("Asia/Seoul"));
   }
@@ -331,8 +351,10 @@ final class FieldStore {
   String submit(FeedbackInput f) {
     String problem = feedbackProblem(Instant.now().getEpochSecond());
     if (problem != null) return problem;
-    if (!id.equals(f.userId) || !f.collectionId.toString().equals(account.getString("receipt", "")))
-      return "수집 기록이 바뀌었어요.";
+    if (!id.equals(f.userId)
+        || f.sensorNo != receiptSensor()
+        || !f.collectionDate.equals(receiptDate())
+        || f.slotStartHour != receiptSlot()) return "수집 기록이 바뀌었어요.";
     if (f.issues.isEmpty()
         || (f.issues.size() > 1 && f.issues.contains(Issue.NONE))
         || (f.memo != null && f.memo.codePointCount(0, f.memo.length()) > 100))
