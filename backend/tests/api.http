@@ -404,6 +404,60 @@ Content-Type: application/json
 
 
 ### ---------------------------------------------------------------------
+### [4단계-의뢰] 우왕이의 현장 의뢰 get_field_quests · claim_quest_prompt (§12)
+###   안내 확보는 (사용자, KST 안내일, 센서, 시간대) 키당 한 번. 9~21시 사이에 실행한다.
+### ---------------------------------------------------------------------
+
+### Q1. 오늘 집계 34×4행 (앱은 needsFeedback=true 행만 의뢰로 보여 준다)
+# 기대: asOfDate 오늘, responseCounts 136행
+POST {{url}}/rest/v1/rpc/get_field_quests
+apikey: {{key}}
+Content-Type: application/json
+
+{}
+
+
+### Q2. 지금 시간대 의뢰 안내 확보 (slotStartHour 를 지금 시간대로 바꿔서 실행: 9·12·15·18)
+# 기대: 처음이면 show true, responseN 은 Q1 의 같은 행 값
+POST {{url}}/rest/v1/rpc/claim_quest_prompt
+apikey: {{key}}
+Content-Type: application/json
+
+{ "p_user_id": "{{userId}}", "p_collection_date": "{{$localDatetime 'YYYY-MM-DD'}}",
+  "p_sensor_no": 7, "p_slot_start_hour": 12 }
+
+
+### Q3. Q2 와 같은 키로 다시 요청 (다른 폰이라고 생각)
+# 기대: show false
+POST {{url}}/rest/v1/rpc/claim_quest_prompt
+apikey: {{key}}
+Content-Type: application/json
+
+{ "p_user_id": "{{userId}}", "p_collection_date": "{{$localDatetime 'YYYY-MM-DD'}}",
+  "p_sensor_no": 7, "p_slot_start_hour": 12 }
+
+
+### Q4. 지난 날짜
+# 기대: show false (오류 아님)
+POST {{url}}/rest/v1/rpc/claim_quest_prompt
+apikey: {{key}}
+Content-Type: application/json
+
+{ "p_user_id": "{{userId}}", "p_collection_date": "2026-11-25",
+  "p_sensor_no": 7, "p_slot_start_hour": 12 }
+
+
+### Q5. 없는 시간대 (10시)
+# 기대: 400, INVALID_INPUT
+POST {{url}}/rest/v1/rpc/claim_quest_prompt
+apikey: {{key}}
+Content-Type: application/json
+
+{ "p_user_id": "{{userId}}", "p_collection_date": "{{$localDatetime 'YYYY-MM-DD'}}",
+  "p_sensor_no": 7, "p_slot_start_hour": 10 }
+
+
+### ---------------------------------------------------------------------
 ### [5단계] 먹이·장식·랭킹 (§11)   U1 사용자로 이어서 한다 (먹이가 1개 이상 있어야 함)
 ### ---------------------------------------------------------------------
 

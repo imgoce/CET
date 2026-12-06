@@ -12,6 +12,8 @@ import com.opensrc.cet.data.FeedResult;
 import com.opensrc.cet.data.FeedbackInput;
 import com.opensrc.cet.data.FeedbackResult;
 import com.opensrc.cet.data.FeedbackSlots;
+import com.opensrc.cet.data.FieldQuests;
+import com.opensrc.cet.data.QuestPrompt;
 import com.opensrc.cet.data.Ranking;
 import com.opensrc.cet.data.ShadowSites;
 import com.opensrc.cet.data.SiteEnvironment;
@@ -135,6 +137,21 @@ public final class SupabaseTeamDb implements TeamDb {
     public void getAnalysisInputs(LocalDate asOfDate, Callback<AnalysisInputs> callback) {
         call("get_analysis_inputs", params -> params.put("p_as_of_date", asOfDate.toString()),
                 TeamDbJson::analysisInputs, callback);
+    }
+
+    @Override
+    public void getFieldQuests(Callback<FieldQuests> callback) {
+        call("get_field_quests", params -> params, TeamDbJson::fieldQuests, callback);
+    }
+
+    @Override
+    public void claimQuestPrompt(UUID userId, LocalDate collectionDate, int sensorNo, int slotStartHour,
+                                 Callback<QuestPrompt> callback) {
+        call("claim_quest_prompt", params -> params
+                .put("p_user_id", userId.toString())
+                .put("p_collection_date", collectionDate.toString())
+                .put("p_sensor_no", sensorNo)
+                .put("p_slot_start_hour", slotStartHour), TeamDbJson::questPrompt, callback);
     }
 
     // ── §11 먹이·장식·랭킹 ───────────────────────────────────────

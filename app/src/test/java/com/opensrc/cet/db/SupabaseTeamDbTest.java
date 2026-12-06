@@ -12,6 +12,8 @@ import com.opensrc.cet.data.FeedResult;
 import com.opensrc.cet.data.FeedbackInput;
 import com.opensrc.cet.data.FeedbackResult;
 import com.opensrc.cet.data.FeedbackSlots;
+import com.opensrc.cet.data.FieldQuests;
+import com.opensrc.cet.data.QuestPrompt;
 import com.opensrc.cet.data.FeltHumidity;
 import com.opensrc.cet.data.FeltTemp;
 import com.opensrc.cet.data.Issue;
@@ -297,6 +299,44 @@ public class SupabaseTeamDbTest {
         assertFalse(r.data.slots.get(0).canSubmit);
         assertTrue(r.data.slots.get(1).canSubmit);
         assertEquals(12, r.data.slots.get(1).previewFood);
+    }
+
+    @Test
+    public void getFieldQuests_응답_10건_미만만_의뢰() {
+        http.response = new HttpTransport.Response(200, "{\"asOfDate\":\"2026-12-06\",\"responseCounts\":["
+                + "{\"sensorNo\":1,\"slotStartHour\":9,\"responseN\":0,\"needsFeedback\":true},"
+                + "{\"sensorNo\":1,\"slotStartHour\":12,\"responseN\":9,\"needsFeedback\":true},"
+                + "{\"sensorNo\":1,\"slotStartHour\":15,\"responseN\":10,\"needsFeedback\":false},"
+                + "{\"sensorNo\":2,\"slotStartHour\":18,\"responseN\":2,\"needsFeedback\":true}]}");
+
+        TeamDbResult<FieldQuests> r = await(cb -> db(false).getFieldQuests(cb));
+
+        assertTrue(http.url.endsWith("/rest/v1/rpc/get_field_quests"));
+        assertTrue(r.ok);
+        assertEquals(LocalDate.parse("2026-12-06"), r.data.asOfDate);
+        assertEquals(3, r.data.quests.size());
+        assertEquals(12, r.data.quests.get(1).slotStartHour);
+        assertEquals(9, r.data.quests.get(1).responseN);   // 10건이 된 15시는 빠진다
+        assertEquals(2, r.data.quests.get(2).sensorNo);
+    }
+
+    @Test
+    public void claimQuestPrompt_요청과_응답() throws Exception {
+        http.response = new HttpTransport.Response(200, "{\"show\":true,\"responseN\":2}");
+        UUID user = UUID.fromString("10000000-0000-4000-8000-000000000001");
+
+        TeamDbResult<QuestPrompt> r = await(cb -> db(false).claimQuestPrompt(
+                user, LocalDate.parse("2026-12-06"), 7, 12, cb));
+
+        assertTrue(http.url.endsWith("/rest/v1/rpc/claim_quest_prompt"));
+        JSONObject sent = new JSONObject(http.body);
+        assertEquals(user.toString(), sent.getString("p_user_id"));
+        assertEquals("2026-12-06", sent.getString("p_collection_date"));
+        assertEquals(7, sent.getInt("p_sensor_no"));
+        assertEquals(12, sent.getInt("p_slot_start_hour"));
+        assertTrue(r.ok);
+        assertTrue(r.data.show);
+        assertEquals(2, r.data.responseN);
     }
 
     @Test

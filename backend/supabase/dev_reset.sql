@@ -9,6 +9,7 @@
 
 truncate table
     public.pet_requests,
+    public.quest_prompts,
     public.feedback_evidence,
     public.feedbacks,
     public.feedbacks_v12,

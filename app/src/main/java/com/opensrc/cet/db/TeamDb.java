@@ -9,6 +9,8 @@ import com.opensrc.cet.data.FeedResult;
 import com.opensrc.cet.data.FeedbackInput;
 import com.opensrc.cet.data.FeedbackResult;
 import com.opensrc.cet.data.FeedbackSlots;
+import com.opensrc.cet.data.FieldQuests;
+import com.opensrc.cet.data.QuestPrompt;
 import com.opensrc.cet.data.Ranking;
 import com.opensrc.cet.data.ShadowSites;
 import com.opensrc.cet.data.SiteEnvironment;
@@ -70,6 +72,16 @@ public interface TeamDb {
 
     /** 집계 원자료: asOfDate(KST) 포함 최근 14일의 samples·feedbacks·responseCounts */
     void getAnalysisInputs(LocalDate asOfDate, Callback<AnalysisInputs> callback);
+
+    /** 현장 의뢰 목록 (§12). 오늘(KST) 응답 0~9건인 센서·시간대. 실패: DB_UNAVAILABLE */
+    void getFieldQuests(Callback<FieldQuests> callback);
+
+    /**
+     * 현장 의뢰 자동 안내 확보 (§12). 같은 학생·날짜·지점·시간대의 첫 유효 요청만 show=true.
+     * 지난 날짜·현재 시간대 아님·의뢰 종료(10건 이상)는 show=false. 실패: INVALID_INPUT, USER_NOT_FOUND
+     */
+    void claimQuestPrompt(UUID userId, LocalDate collectionDate, int sensorNo, int slotStartHour,
+                          Callback<QuestPrompt> callback);
 
     // ── §11 먹이·장식·랭킹 ────────────────────────────────────────
 

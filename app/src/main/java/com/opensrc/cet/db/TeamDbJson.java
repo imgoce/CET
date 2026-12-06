@@ -11,6 +11,8 @@ import com.opensrc.cet.data.FeedbackResult;
 import com.opensrc.cet.data.FeedbackRow;
 import com.opensrc.cet.data.FeedbackSlot;
 import com.opensrc.cet.data.FeedbackSlots;
+import com.opensrc.cet.data.FieldQuests;
+import com.opensrc.cet.data.QuestPrompt;
 import com.opensrc.cet.data.FeltHumidity;
 import com.opensrc.cet.data.FeltTemp;
 import com.opensrc.cet.data.Grant;
@@ -232,6 +234,11 @@ final class TeamDbJson {
                     FeltHumidity.valueOf(row.getString("feltHumidity")),
                     issues));
         }
+        return new AnalysisInputs(samples, feedbacks, responseCounts(o));
+    }
+
+    /** 공통 SQL 집계 행 (responseCounts 가 없으면 빈 목록) */
+    static List<SlotResponseCount> responseCounts(JSONObject o) throws JSONException {
         List<SlotResponseCount> counts = new ArrayList<>();
         JSONArray c = o.optJSONArray("responseCounts");
         if (c != null) {
@@ -244,7 +251,17 @@ final class TeamDbJson {
                         row.getBoolean("needsFeedback")));
             }
         }
-        return new AnalysisInputs(samples, feedbacks, counts);
+        return counts;
+    }
+
+    // ── §12 현장 의뢰 ──────────────────────────────────────────
+
+    static FieldQuests fieldQuests(JSONObject o) throws JSONException {
+        return FieldQuests.select(LocalDate.parse(o.getString("asOfDate")), responseCounts(o));
+    }
+
+    static QuestPrompt questPrompt(JSONObject o) throws JSONException {
+        return new QuestPrompt(o.getBoolean("show"), o.getInt("responseN"));
     }
 
     static FeedResult feedResult(JSONObject o) throws JSONException {
