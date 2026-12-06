@@ -45,7 +45,7 @@ public class SiteResultsTest {
     }
 
     private List<SiteSlot<Issue>> slots() {
-        return SiteResults.aggregate(AS_OF, new AnalysisInputs(samples, feedbacks, Collections.<SlotResponseCount>emptyList()));
+        return SiteResults.aggregate(AS_OF, new AnalysisInputs(samples, feedbacks, SqlCounts.of(AS_OF, feedbacks)));
     }
 
     private SiteSlot<Issue> slot(int sensor, int startHour) {

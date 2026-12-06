@@ -45,7 +45,7 @@ public class SlotChartModelTest {
                 Collections.singletonList(Issue.NONE)));
 
         List<SiteSlot<Issue>> slots = SiteResults.site(
-                SiteResults.aggregate(AS_OF, new AnalysisInputs(samples, feedbacks, Collections.<SlotResponseCount>emptyList())), 18).slots;
+                SiteResults.aggregate(AS_OF, new AnalysisInputs(samples, feedbacks, SqlCounts.of(AS_OF, feedbacks))), 18).slots;
         SlotChartModel chart = SlotChartModel.of(slots);
 
         assertEquals(4, chart.points.size());
@@ -72,7 +72,7 @@ public class SlotChartModelTest {
     @Test
     public void ag6_noDataAtAll() {
         List<SiteSlot<Issue>> slots = SiteResults.site(SiteResults.aggregate(AS_OF,
-                new AnalysisInputs(Collections.<Sample>emptyList(), Collections.<FeedbackRow>emptyList(), Collections.<SlotResponseCount>emptyList())), 1).slots;
+                new AnalysisInputs(Collections.<Sample>emptyList(), Collections.<FeedbackRow>emptyList(), SqlCounts.of(AS_OF, Collections.<FeedbackRow>emptyList()))), 1).slots;
         SlotChartModel chart = SlotChartModel.of(slots);
         assertTrue(chart.isEmpty());
         assertNull(chart.tempAxisMin);
@@ -84,7 +84,7 @@ public class SlotChartModelTest {
     public void ag6_singleTemperatureIsCentered() {
         List<Sample> samples = Collections.singletonList(new Sample(18, at(13), 20.0, null));
         List<SiteSlot<Issue>> slots = SiteResults.site(SiteResults.aggregate(AS_OF,
-                new AnalysisInputs(samples, Collections.<FeedbackRow>emptyList(), Collections.<SlotResponseCount>emptyList())), 18).slots;
+                new AnalysisInputs(samples, Collections.<FeedbackRow>emptyList(), SqlCounts.of(AS_OF, Collections.<FeedbackRow>emptyList()))), 18).slots;
         SlotChartModel chart = SlotChartModel.of(slots);
         assertEquals(0.5, chart.points.get(1).tempFraction, 1e-9);
     }

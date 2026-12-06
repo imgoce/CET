@@ -7,6 +7,7 @@ import com.opensrc.cet.data.AnalysisInputs;
 import com.opensrc.cet.data.FeedbackRow;
 import com.opensrc.cet.data.Issue;
 import com.opensrc.cet.data.Sample;
+import com.opensrc.cet.data.SlotResponseCount;
 
 import java.time.Instant;
 import java.time.LocalDate;
@@ -37,13 +38,13 @@ public final class SiteResults {
 
     /** ④ 집계에 팀 DB 데이터 형식을 연결한다. 34곳 × 4구간 = 136개, 센서 번호·구간 순 */
     public static List<SiteSlot<Issue>> aggregate(LocalDate asOfDate, AnalysisInputs inputs) {
-        return SiteAggregator.<Sample, FeedbackRow, Issue>aggregateSites(asOfDate,
-                inputs.samples, inputs.feedbacks,
+        // responseN·needsFeedback 은 ③ SQL 공통 집계 값을 그대로 쓴다 (34곳 × 4구간 전부 필요)
+        return SiteAggregator.<Sample, FeedbackRow, SlotResponseCount, Issue>aggregateSites(asOfDate,
+                inputs.samples, inputs.feedbacks, inputs.responseCounts,
                 (a, s) -> a.addSample(s.sensorNo, s.measuredAt, s.temperatureC, s.humidityRh),
-                // v1.5.1-r3: FeedbackRow 에 collectedAt 이 없어 시간대 시작 시각(KST)을 대표 시각으로 넘긴다
-                (a, f) -> a.addFeedback(f.feedbackId, f.sensorNo,
-                        f.collectionDate.atTime(f.slotStartHour, 0).atZone(KST).toInstant(),
-                        f.feltTemp.name(), f.feltHumidity.name(), f.issues));
+                (a, f) -> a.addFeedback(f.feedbackId, f.sensorNo, f.collectionDate, f.slotStartHour,
+                        f.feltTemp.name(), f.feltHumidity.name(), f.issues),
+                (a, c) -> a.addResponseCount(c.sensorNo, c.slotStartHour, c.responseN, c.needsFeedback));
     }
 
     /** 지점 하나의 4개 시간대 */

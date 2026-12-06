@@ -24,13 +24,18 @@ import com.opensrc.cet.net.HttpUrlConnectionTransport;
 
 import com.opensrc.cet.analysis.SiteAggregator.SiteSlot;
 import com.opensrc.cet.data.Issue;
+import com.opensrc.cet.data.SlotResponseCount;
 import com.opensrc.cet.results.SiteResults;
 import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.IOException;
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
@@ -158,7 +163,18 @@ public final class SupabaseTeamDb implements TeamDb {
      * 요청한 센서·시간대 한 칸을 고른다. 날짜 필터는 분석 입력에 적용하지 않는다 (계약서 §12).
      */
     static FeedbackBoard withSummary(FeedbackBoard board, int sensorNo, int slotStartHour) {
-        for (SiteSlot<Issue> slot : SiteResults.aggregate(board.asOfDate, board.analysis)) {
+        // 서버는 이 센서의 4행만 준다. ⑤ 집계는 34×4행을 모두 요구하므로 나머지는 0건으로 채운다
+        // (요청한 한 칸만 쓰므로 결과에 영향 없음)
+        List<SlotResponseCount> counts = new ArrayList<>(board.analysis.responseCounts);
+        Set<Integer> present = new HashSet<>();
+        for (SlotResponseCount c : counts) present.add(c.sensorNo * 100 + c.slotStartHour);
+        for (int sensor = 1; sensor <= 34; sensor++) {
+            for (int hour = 9; hour <= 18; hour += 3) {
+                if (!present.contains(sensor * 100 + hour)) counts.add(new SlotResponseCount(sensor, hour, 0, true));
+            }
+        }
+        AnalysisInputs full = new AnalysisInputs(board.analysis.samples, board.analysis.feedbacks, counts);
+        for (SiteSlot<Issue> slot : SiteResults.aggregate(board.asOfDate, full)) {
             if (slot.sensorNo == sensorNo && slot.slotStartHour == slotStartHour) {
                 return board.withSummary(slot);
             }
