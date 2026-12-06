@@ -164,10 +164,13 @@ final class FieldStore {
   UserState state() {
     if (user != null) return user;
     long reviewBalance = review == null ? 0 : review.prefs.getInt("daily", 0);
-    PetState empty = new PetState(1, 0, reviewBalance, PetStage.EGG, 0,
+    String reviewOutfit = review == null ? null : review.prefs.getString("outfit", null);
+    // A test outfit is shown on the adult sprite even without a team account.
+    PetState empty = new PetState(reviewOutfit == null ? 1 : 16, 0, reviewBalance,
+        reviewOutfit == null ? PetStage.EGG : PetStage.ADULT, 0,
         PetCostumes.nextDrawCost(0),
         review == null ? Collections.emptyList() : new ArrayList<>(review.prefs.getStringSet("outfits", Collections.emptySet())),
-        review == null ? null : review.prefs.getString("outfit", null));
+        reviewOutfit);
     return new UserState(
         id == null ? new UUID(0, 0) : id, nickname == null ? "" : nickname, empty, 0, 0, 0, 0);
   }

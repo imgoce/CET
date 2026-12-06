@@ -10,14 +10,20 @@ import com.opensrc.cet.pet.PetGrowth;
 
 /** The map and detail pages use the same mascot, outfits and environmental effects. */
 final class PetArt {
-  private final Drawable mascot;
+  private static final float[] STAGE_HEIGHTS = {.62f, .76f, .90f, 1f};
+  private final Drawable[] stages;
   private final Paint effect = new Paint(Paint.ANTI_ALIAS_FLAG);
   private final Context context;
   private int loadedOutfit;
   private Drawable dressed;
 
   PetArt(Context context) {
-    mascot = context.getDrawable(R.drawable.uwang_base);
+    stages = new Drawable[] {
+        context.getDrawable(R.drawable.uwang_egg),
+        context.getDrawable(R.drawable.uwang_child),
+        context.getDrawable(R.drawable.uwang_teen),
+        context.getDrawable(R.drawable.uwang_base)
+    };
     this.context = context;
   }
 
@@ -54,25 +60,30 @@ final class PetArt {
     c.save();
     c.translate(x, y);
     float scale = size / 100f;
-    float growth = 0.88f + 0.04f * PetGrowth.stageFor(level).ordinal();
-    c.scale(scale * growth, scale * growth);
-    boolean cold = environment != null && environment.action == PetEnvironment.Action.SHIVER;
+    PetGrowth.Stage stage = PetGrowth.stageFor(level);
+    float height = STAGE_HEIGHTS[stage.ordinal()];
+    // Keep the feet anchored as the sprite grows.
+    c.translate(0, scale * 47 * (1 - height));
+    c.scale(scale * height, scale * height);
+    boolean cold = stage != PetGrowth.Stage.EGG
+        && environment != null && environment.action == PetEnvironment.Action.SHIVER;
     if (cold) {
       c.rotate(-5);
       effect.setColor(0xff6995b5);
       c.drawOval(-44, -10, -42, 2, effect);
       c.drawOval(42, -10, 44, 2, effect);
     }
-    int outfit = costumeResource(costume);
+    int outfit = stage == PetGrowth.Stage.ADULT ? costumeResource(costume) : 0;
     if (loadedOutfit != outfit) {
       dressed = outfit == 0 ? null : context.getDrawable(outfit);
       loadedOutfit = outfit;
     }
-    Drawable figure = dressed == null ? mascot : dressed;
+    Drawable figure = dressed == null ? stages[stage.ordinal()] : dressed;
     int halfWidth = Math.round(45f * figure.getIntrinsicWidth() / figure.getIntrinsicHeight());
     figure.setBounds(-halfWidth, -43, halfWidth, 47);
     figure.draw(c);
-    if (environment != null && environment.action == PetEnvironment.Action.SWEAT) {
+    if (stage != PetGrowth.Stage.EGG && environment != null
+        && environment.action == PetEnvironment.Action.SWEAT) {
       effect.setColor(0xff357992);
       c.drawOval(26, -23, 32, -12, effect);
       effect.setColor(0xffc9f2fc);

@@ -1,7 +1,13 @@
 package com.opensrc.cet;
 
 import android.app.*;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
 import android.text.InputType;
+import android.text.TextUtils;
+import android.util.TypedValue;
+import android.view.Gravity;
 import android.view.View;
 import android.widget.*;
 import com.opensrc.cet.data.*;
@@ -58,11 +64,11 @@ abstract class FieldPages extends Ui {
       case EGG:
         return "알";
       case BABY:
-        return "새끼";
+        return "어린 우왕이";
       case HATCHLING:
-        return "해츨링";
+        return "중학생 우왕이";
       case ADULT:
-        return "성체";
+        return "성체 우왕이";
       default:
         return "";
     }
@@ -242,6 +248,14 @@ abstract class FieldPages extends Ui {
   }
 
   private boolean drawingOutfit;
+  private long drawStartedAt, capsuleDispensedAt;
+  private final Handler drawHandler = new Handler(Looper.getMainLooper());
+  private CapsuleMachineView capsuleMachine;
+
+  @Override protected void onDestroy() {
+    drawHandler.removeCallbacksAndMessages(null);
+    super.onDestroy();
+  }
 
   void drawPage() {
     page("뽑기");
@@ -250,7 +264,9 @@ abstract class FieldPages extends Ui {
     gap(body, 6);
     add(body, txt("다음 의상은 뭘까?", 28, ink, true));
     gap(body, 12);
-    scene(body, p, 145);
+    capsuleMachine = new CapsuleMachineView(this);
+    capsuleMachine.showDraw(drawingOutfit ? drawStartedAt : 0, capsuleDispensedAt);
+    body.addView(capsuleMachine, -1, dp(218));
     gap(body, 12);
     LinearLayout c = card(body);
     int remaining = Costumes.ALL.size() - p.ownedCostumes.size();
@@ -273,32 +289,66 @@ abstract class FieldPages extends Ui {
     copy(c, preview() && remaining > 0 ? "테스트 모드에서는 먹이 없이 미보유 의상을 뽑아 착용할 수 있어요."
         : remaining == 0 ? "코스튬을 모두 모았어요." : hint);
     gap(c, 10);
-    FieldStore.Drawn onDrawn = (code, problem) -> {
-      drawingOutfit = false;
-      if (isFinishing() || isDestroyed() || !"draw".equals(screen)) return;
-      render();
-      if (problem != null) { toast(problem); return; }
-      LinearLayout scene = column();
-      scene.addView(new FieldScene(this, (int) p.level, code, store.petEnvironment()), -1, dp(190));
-      new AlertDialog.Builder(this)
-          .setTitle(FieldStore.costumeName(code) + " 획득")
-          .setView(scene)
-          .setPositiveButton("지금 착용", (d, w) -> store.equip(code, after("코스튬을 착용했어요.")))
-          .setNegativeButton("나중에", null).show();
-    };
     String drawLabel = preview() ? "테스트 뽑기 · 무료" : "먹이 " + p.nextDrawCost + "개로 뽑기";
     TextView b = button(drawingOutfit ? "뽑는 중…" : drawLabel,
         true, () -> {
           if (drawingOutfit) return;
           drawingOutfit = true;
+          drawStartedAt = SystemClock.uptimeMillis();
+          capsuleDispensedAt = 0;
           render();
-          if (preview()) store.sampleOutfit(onDrawn);
-          else store.draw(onDrawn);
+          if (preview()) store.sampleOutfit(this::onOutfitDrawn);
+          else store.draw(this::onOutfitDrawn);
         });
     if (drawingOutfit || (preview() ? remaining == 0 : error != null)) inactive(b);
     add(c, b);
     gap(body, 10);
     add(body, button("스킨 도감 보기", false, () -> go("catalog")));
+  }
+
+  private boolean viewingDraw() {
+    return !isFinishing() && !isDestroyed() && "draw".equals(screen);
+  }
+
+  private void onOutfitDrawn(String code, String problem) {
+    if (!viewingDraw() || problem != null) {
+      drawingOutfit = false;
+      if (viewingDraw()) {
+        render();
+        toast(problem);
+      }
+      return;
+    }
+    long delay = Math.max(0, drawStartedAt + CapsuleMachineView.MIX_MS - SystemClock.uptimeMillis());
+    drawHandler.postDelayed(() -> {
+      if (!viewingDraw()) {
+        drawingOutfit = false;
+        return;
+      }
+      capsuleDispensedAt = SystemClock.uptimeMillis();
+      capsuleMachine.showDraw(drawStartedAt, capsuleDispensedAt);
+      drawHandler.postDelayed(() -> revealOutfit(code), CapsuleMachineView.REVEAL_MS);
+    }, delay);
+  }
+
+  private void revealOutfit(String code) {
+    drawingOutfit = false;
+    if (!viewingDraw()) {
+      capsuleDispensedAt = 0;
+      return;
+    }
+    render();
+    LinearLayout scene = column();
+    scene.addView(new FieldScene(this, 16, code, store.petEnvironment()), -1, dp(190));
+    new AlertDialog.Builder(this)
+        .setTitle(FieldStore.costumeName(code) + " 획득")
+        .setView(scene)
+        .setPositiveButton("지금 착용", (d, w) -> store.equip(code, after("코스튬을 착용했어요.")))
+        .setNegativeButton("나중에", null)
+        .setOnDismissListener(dialog -> {
+          capsuleDispensedAt = 0;
+          if (viewingDraw()) capsuleMachine.showDraw(0, 0);
+        }).show();
   }
 
   void ranking() {
@@ -322,29 +372,64 @@ abstract class FieldPages extends Ui {
     LinearLayout me = card(body);
     eyebrow(me, "내 순위");
     gap(me, 6);
-    add(me, txt(r.me.rank + "위   " + r.me.nickname, 22, primary, true));
+    addRankRow(me, r.me);
     heading(body, "상위 50명");
     copy(body, "레벨과 진행도가 같으면 같은 순위예요.");
     gap(body, 8);
     LinearLayout list = card(body);
     for (RankRow entry : r.top) {
-      TextView v =
-          txt(
-              entry.rank
-                  + "위     "
-                  + entry.nickname
-                  + "       Lv."
-                  + entry.level
-                  + " · "
-                  + entry.progress
-                  + "/"
-                  + (entry.level + 1),
-              15,
-              ink,
-              false);
-      pad(v, 1, 9);
-      add(list, v);
+      addRankRow(list, entry);
+      gap(list, 8);
     }
+  }
+
+  private void addRankRow(LinearLayout parent, RankRow entry) {
+    LinearLayout line = row();
+    add(parent, line);
+    TextView rank = txt(entry.rank + "위", 15, primary, true);
+    line.addView(rank, dp(44), -2);
+    LinearLayout player = column();
+    weighted(line, player);
+    LinearLayout.LayoutParams plateSize = new LinearLayout.LayoutParams(-1, -2);
+    if (entry.rank >= 4 && entry.rank <= 10) plateSize.setMarginEnd(dp(24));
+    player.addView(rankNameplate(entry), plateSize);
+    gap(player, 2);
+    add(player, txt("Lv." + entry.level + " · " + entry.progress + "/" + (entry.level + 1),
+        12, muted, false));
+  }
+
+  private TextView rankNameplate(RankRow entry) {
+    PetRanking.Badge badge = PetRanking.badgeForRank(entry.rank);
+    if (badge == null) return txt(entry.nickname, 16, ink, true);
+
+    TextView name = txt(entry.nickname, 16, WHITE, true);
+    name.setGravity(Gravity.CENTER);
+    name.setSingleLine(true);
+    name.setEllipsize(TextUtils.TruncateAt.END);
+    name.setAutoSizeTextTypeUniformWithConfiguration(10, 16, 1, TypedValue.COMPLEX_UNIT_SP);
+    switch (badge) {
+      case GOLD:
+        name.setBackgroundResource(R.drawable.rank_plate_gold);
+        name.setHeight(dp(62));
+        name.setPadding(dp(30), dp(24), dp(30), dp(8));
+        break;
+      case SILVER:
+        name.setBackgroundResource(R.drawable.rank_plate_silver);
+        name.setHeight(dp(46));
+        name.setPadding(dp(27), dp(10), dp(27), dp(10));
+        break;
+      case BRONZE:
+        name.setBackgroundResource(R.drawable.rank_plate_bronze);
+        name.setHeight(dp(41));
+        name.setPadding(dp(24), dp(8), dp(24), dp(8));
+        break;
+      case TOP10:
+        name.setBackgroundResource(R.drawable.rank_plate_charcoal);
+        name.setHeight(dp(29));
+        name.setPadding(dp(20), dp(5), dp(20), dp(5));
+        break;
+    }
+    return name;
   }
 
   RadioGroup choices(LinearLayout c, String title, int[] ids, String... labels) {
