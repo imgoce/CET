@@ -22,6 +22,9 @@ import com.opensrc.cet.data.UserState;
 import com.opensrc.cet.net.HttpTransport;
 import com.opensrc.cet.net.HttpUrlConnectionTransport;
 
+import com.opensrc.cet.analysis.SiteAggregator.SiteSlot;
+import com.opensrc.cet.data.Issue;
+import com.opensrc.cet.results.SiteResults;
 import org.json.JSONException;
 import org.json.JSONObject;
 
@@ -147,7 +150,20 @@ public final class SupabaseTeamDb implements TeamDb {
                 .put("p_sensor_no", sensorNo)
                 .put("p_slot_start_hour", slotStartHour)
                 .put("p_collection_date", collectionDate == null ? JSONObject.NULL : collectionDate.toString()),
-                TeamDbJson::feedbackBoard, callback);
+                json -> withSummary(TeamDbJson.feedbackBoard(json), sensorNo, slotStartHour), callback);
+    }
+
+    /**
+     * 게시판 summary: 같은 스냅샷의 분석 입력을 ⑤ aggregateSites(SiteResults.aggregate)에 넣고
+     * 요청한 센서·시간대 한 칸을 고른다. 날짜 필터는 분석 입력에 적용하지 않는다 (계약서 §12).
+     */
+    static FeedbackBoard withSummary(FeedbackBoard board, int sensorNo, int slotStartHour) {
+        for (SiteSlot<Issue> slot : SiteResults.aggregate(board.asOfDate, board.analysis)) {
+            if (slot.sensorNo == sensorNo && slot.slotStartHour == slotStartHour) {
+                return board.withSummary(slot);
+            }
+        }
+        return board;
     }
 
     @Override

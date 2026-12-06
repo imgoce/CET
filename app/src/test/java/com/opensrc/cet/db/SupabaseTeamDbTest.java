@@ -310,7 +310,11 @@ public class SupabaseTeamDbTest {
                 + "\"evidenceCount\":35,\"feltTemp\":\"HOT\",\"feltHumidity\":\"OK\",\"issues\":[\"NO_SHADE\"],\"memo\":null},"
                 + "{\"feedbackId\":\"10000000-0000-4000-8000-000000000006\",\"submittedAt\":\"2026-12-06T08:30:00+00:00\","
                 + "\"evidenceCount\":31,\"feltTemp\":\"OK\",\"feltHumidity\":\"OK\",\"issues\":[\"NONE\"],\"memo\":\"좋아요\"}]}],"
-                + "\"analysis\":{\"samples\":[],\"feedbacks\":[],"
+                + "\"analysis\":{\"samples\":[{\"sensorNo\":1,\"measuredAt\":\"2026-12-06T04:00:00+00:00\",\"temperatureC\":28.0,\"humidityRh\":null}],"
+                + "\"feedbacks\":[{\"feedbackId\":\"10000000-0000-4000-8000-000000000007\",\"sensorNo\":1,\"collectionDate\":\"2026-12-06\","
+                + "\"slotStartHour\":12,\"feltTemp\":\"HOT\",\"feltHumidity\":\"OK\",\"issues\":[\"NO_SHADE\"]},"
+                + "{\"feedbackId\":\"10000000-0000-4000-8000-000000000006\",\"sensorNo\":1,\"collectionDate\":\"2026-12-06\","
+                + "\"slotStartHour\":12,\"feltTemp\":\"OK\",\"feltHumidity\":\"OK\",\"issues\":[\"NONE\"]}],"
                 + "\"responseCounts\":[{\"sensorNo\":1,\"slotStartHour\":12,\"responseN\":2,\"needsFeedback\":true}]}}");
 
         TeamDbResult<FeedbackBoard> r = await(cb -> db(false).getFeedbackBoard(1, 12, null, cb));
@@ -329,6 +333,12 @@ public class SupabaseTeamDbTest {
         assertEquals(null, r.data.days.get(0).posts.get(0).memo);
         assertEquals("좋아요", r.data.days.get(0).posts.get(1).memo);
         assertEquals(2, r.data.analysis.responseCounts.get(0).responseN);
+        // summary: ⑤ 집계로 1번 센서 12~15시 한 칸 (응답 2건 중 불편 1건, 온도 중앙값 28.0)
+        assertEquals(1, r.data.summary.sensorNo);
+        assertEquals(12, r.data.summary.slotStartHour);
+        assertEquals(2, r.data.summary.responseN);
+        assertEquals(1, r.data.summary.uncomfortableN);
+        assertEquals(28.0, r.data.summary.tempMedian, 1e-9);
     }
 
     @Test
