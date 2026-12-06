@@ -4,7 +4,11 @@ import org.junit.Test;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import com.opensrc.cet.data.MapMarker;
+
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Optional;
@@ -91,9 +95,15 @@ public class BleCollectionTest {
         Reading valid = windowReading("sensor 02", 0, 1, -72);
         CollectionWindowSelector.Selection<Reading> selection = selector.select(START,
                 START.plusSeconds(10), Collections.singletonList(valid),
-                (number, timestamp) -> false).get();
+                (number, timestamp) -> false, PHONE_LAT, PHONE_LON, sites(1, 10, 2, 20)).get();
         assertEquals(2, selection.candidateSensorNo().getAsInt());
         assertEquals(Collections.singletonList(valid), selection.measurements());
+        // 폰 GPS 가 없으면 개인 기여 0회 (표본은 그대로 저장 대상)
+        CollectionWindowSelector.Selection<Reading> noGps = selector.select(START,
+                START.plusSeconds(10), Collections.singletonList(valid),
+                (number, timestamp) -> false, null, null, sites(2, 20)).get();
+        assertFalse(noGps.candidateSensorNo().isPresent());
+        assertEquals(Collections.singletonList(valid), noGps.measurements());
     }
 
     @Test
@@ -134,25 +144,33 @@ public class BleCollectionTest {
         Reading weakDuplicate = windowReading("sensor 01", 1, 2, -80);
         Reading strongDuplicate = windowReading("sensor 01", 1, 3, -55);
         Reading other = windowReading("sensor 02", 1, 4, -72);
+        // 1번이 10m, 2번이 20m → 가까운 1번 (RSSI 와 무관)
         CollectionWindowSelector.Selection<Reading> selected = selector.select(START,
                 START.plusSeconds(10), Arrays.asList(other, strongDuplicate, old, weakDuplicate),
-                (number, timestamp) -> false).get();
+                (number, timestamp) -> false, PHONE_LAT, PHONE_LON, sites(1, 10, 2, 20)).get();
         assertEquals(Arrays.asList(strongDuplicate, other), selected.measurements());
         assertEquals(1, selected.candidateSensorNo().getAsInt());
+        // 2번이 더 가까우면 신호가 약해도 2번
         assertEquals(2, selector.select(START, START.plusSeconds(10), Arrays.asList(old,
-                weakDuplicate, other), (number, timestamp) -> false).get().candidateSensorNo().getAsInt());
+                weakDuplicate, other), (number, timestamp) -> false, PHONE_LAT, PHONE_LON,
+                sites(1, 30, 2, 15)).get().candidateSensorNo().getAsInt());
     }
 
     @Test
     public void breaksTiesBySensorNumberAndSkipsAlreadyHandledMeasurements() {
         Reading lower = windowReading("sensor 01", 1, 2, -55);
         Reading higher = windowReading("sensor 02", 1, 3, -55);
+        // 같은 거리 → 작은 센서 번호
         assertEquals(1, selector.select(START, START.plusSeconds(10), Arrays.asList(higher, lower),
-                (number, timestamp) -> false).get().candidateSensorNo().getAsInt());
+                (number, timestamp) -> false, PHONE_LAT, PHONE_LON, sites(1, 10, 2, 10))
+                .get().candidateSensorNo().getAsInt());
+        // 가까운 A(1번)는 이미 인정된 측정, 먼 B(2번)는 새 측정 → 펫 표시는 A, 개인 기여는 B
         CollectionWindowSelector.Selection<Reading> selected = selector.select(START,
                 START.plusSeconds(10), Arrays.asList(higher, lower),
-                (number, timestamp) -> number == 1 && timestamp.equals(lower.measuredAt)).get();
+                (number, timestamp) -> number == 1 && timestamp.equals(lower.measuredAt),
+                PHONE_LAT, PHONE_LON, sites(1, 10, 2, 20)).get();
         assertEquals(2, selected.candidateSensorNo().getAsInt());
+        assertSame(lower, selected.petObservation().get());
         assertSame(higher, selected.measurements().get(0));
         assertEquals(1, selected.measurements().size());
     }
@@ -170,6 +188,19 @@ public class BleCollectionTest {
                 START.plusSeconds(10), Arrays.asList(before, atEnd), (number, timestamp) -> false).get();
         assertTrue(empty.measurements().isEmpty());
         assertFalse(empty.candidateSensorNo().isPresent());
+    }
+
+    private static final double PHONE_LAT = 36.0;
+    private static final double PHONE_LON = 127.0;
+
+    /** (센서 번호, 폰에서 북쪽으로 떨어진 m) 쌍으로 설치 좌표를 만든다 */
+    private static List<MapMarker> sites(int... sensorAndMeters) {
+        List<MapMarker> sites = new ArrayList<>();
+        for (int i = 0; i < sensorAndMeters.length; i += 2) {
+            double lat = PHONE_LAT + sensorAndMeters[i + 1] / 111_195.0;
+            sites.add(new MapMarker(sensorAndMeters[i], lat, PHONE_LON, null, 700, START, true, "x", false));
+        }
+        return sites;
     }
 
     private Optional<Reading> parse(String name, byte[] data, int rssi) {

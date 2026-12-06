@@ -5,10 +5,13 @@ import org.junit.Test;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
+import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 import static com.opensrc.cet.analysis.SiteAggregator.Status.*;
@@ -21,10 +24,39 @@ public class SiteAggregatorTest {
     private final List<Sample> samples = new ArrayList<>();
     private final List<Response> feedbacks = new ArrayList<>();
 
+    /** 계약 v1.5.1-r3 §12: samples·feedbacks·responseCounts(34×4행) 세 입력으로 집계한다 */
     private List<SiteAggregator.SiteSlot<Issue>> aggregate() {
-        return SiteAggregator.aggregateSites(TODAY, samples, feedbacks,
+        return SiteAggregator.aggregateSites(TODAY, samples, feedbacks, responseCounts(),
                 (a, s) -> a.addSample(s.sensor, s.time, s.temp, s.humidity),
-                (a, f) -> a.addFeedback(f.id, f.sensor, f.collectedAt, f.temp, f.humidity, f.issues));
+                (a, f) -> a.addFeedback(f.id, f.sensor, f.collectedAt, f.temp, f.humidity, f.issues),
+                (a, c) -> a.addResponseCount(c[0], c[1], c[2], c[2] < 10));
+    }
+
+    /**
+     * ③ SQL 공통 집계와 같은 규칙의 응답 수: 운영에 저장되는 글(형식이 유효하고 feedbackId 가 고유)을
+     * 근거 수집 시각의 KST 수집일·시간대로 센다. 응답 0건 조합까지 34×4 = 136행 {sensor, slot, n}.
+     */
+    private List<int[]> responseCounts() {
+        int[][] n = new int[35][4];
+        Set<UUID> stored = new HashSet<>();
+        for (Response f : feedbacks) {
+            if (f.collectedAt == null) continue;
+            List<String> names = new ArrayList<>();
+            for (Issue issue : f.issues) names.add(issue.name());
+            if (!FeedbackRules.validAnswers(f.temp, f.humidity, names) || !stored.add(f.id)) continue;
+            ZonedDateTime local = f.collectedAt.atZone(FeedbackRules.KST);
+            int slot = FeedbackRules.slotStart(local.getHour());
+            LocalDate day = local.toLocalDate();
+            if (slot < 0 || day.isBefore(TODAY.minusDays(13)) || day.isAfter(TODAY)) continue;
+            n[f.sensor][(slot - 9) / 3]++;
+        }
+        List<int[]> rows = new ArrayList<>();
+        for (int sensor = 1; sensor <= 34; sensor++) {
+            for (int i = 0; i < 4; i++) {
+                rows.add(new int[] {sensor, 9 + 3 * i, n[sensor][i]});
+            }
+        }
+        return rows;
     }
 
     private static Instant at(int daysAgo, int hour) {
