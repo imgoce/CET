@@ -8,6 +8,10 @@ import com.opensrc.cet.data.EquipResult;
 import com.opensrc.cet.data.FeedResult;
 import com.opensrc.cet.data.FeedbackInput;
 import com.opensrc.cet.data.FeedbackResult;
+import com.opensrc.cet.data.FeedbackSlots;
+import com.opensrc.cet.data.FeedbackBoard;
+import com.opensrc.cet.data.FieldQuests;
+import com.opensrc.cet.data.QuestPrompt;
 import com.opensrc.cet.data.Ranking;
 import com.opensrc.cet.data.ShadowSites;
 import com.opensrc.cet.data.SiteEnvironment;
@@ -17,7 +21,7 @@ import java.time.LocalDate;
 import java.util.UUID;
 
 /**
- * 앱이 호출하는 팀 DB 메서드 12개 (계약서 §06~§12). 구현: ③ 곽예찬.
+ * 앱이 호출하는 팀 DB 메서드 (계약서 v1.5.1-r3 §06~§12). 구현: ③ 곽예찬.
  *
  * <p>모든 메서드는 비동기다. 결과는 콜백으로 메인 스레드에서 받는다.
  * 쓰기 메서드는 같은 요청 ID로 다시 보내면 처음 결과를 돌려준다(replayed=true).
@@ -50,7 +54,13 @@ public interface TeamDb {
 
     // ── §09 피드백 ────────────────────────────────────────────────
 
-    /** 피드백 저장 + 보상. 실패: FEEDBACK_EXPIRED, NOT_ELIGIBLE, FEEDBACK_EXISTS, DAILY_LIMIT, INVALID_INPUT */
+    /** 서버 기준 오늘(KST) 이 센서에서 본인 근거가 있는 3시간대. 실패: INVALID_INPUT, USER_NOT_FOUND */
+    void getFeedbackSlots(UUID userId, int sensorNo, Callback<FeedbackSlots> callback);
+
+    /**
+     * 피드백 저장 + 보상(근거 30~59: 12, 60~89: 15, 90+: 18, 하루 60개 한도).
+     * 실패: FEEDBACK_EXPIRED, NOT_ELIGIBLE, FEEDBACK_EXISTS, INVALID_INPUT, ID_CONFLICT, USER_NOT_FOUND
+     */
     void submitFeedback(FeedbackInput input, Callback<FeedbackResult> callback);
 
     // ── §10·07·12 조회 ────────────────────────────────────────────
@@ -61,8 +71,25 @@ public interface TeamDb {
     /** 현재 음영지역 5곳 */
     void getShadowSites(Callback<ShadowSites> callback);
 
-    /** 집계 원자료: asOfDate(KST) 포함 최근 14일 */
+    /** 집계 원자료: asOfDate(KST) 포함 최근 14일의 samples·feedbacks·responseCounts */
     void getAnalysisInputs(LocalDate asOfDate, Callback<AnalysisInputs> callback);
+
+    /**
+     * 환경 개선 게시판 (§12). 센서·시간대의 글을 수집일별로 묶어 돌려준다. collectionDate 가 null 이면 전체.
+     * 같은 스냅샷의 14일 분석 입력을 함께 준다 (summary 계산용). 실패: INVALID_INPUT
+     */
+    void getFeedbackBoard(int sensorNo, int slotStartHour, LocalDate collectionDate,
+                          Callback<FeedbackBoard> callback);
+
+    /** 현장 의뢰 목록 (§12). 오늘(KST) 응답 0~9건인 센서·시간대. 실패: DB_UNAVAILABLE */
+    void getFieldQuests(Callback<FieldQuests> callback);
+
+    /**
+     * 현장 의뢰 자동 안내 확보 (§12). 같은 학생·날짜·지점·시간대의 첫 유효 요청만 show=true.
+     * 지난 날짜·현재 시간대 아님·의뢰 종료(10건 이상)는 show=false. 실패: INVALID_INPUT, USER_NOT_FOUND
+     */
+    void claimQuestPrompt(UUID userId, LocalDate collectionDate, int sensorNo, int slotStartHour,
+                          Callback<QuestPrompt> callback);
 
     // ── §11 먹이·장식·랭킹 ────────────────────────────────────────
 
