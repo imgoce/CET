@@ -403,6 +403,24 @@ Content-Type: application/json
 { "p_as_of_date": "{{$localDatetime 'YYYY-MM-DD'}}" }
 
 
+### FB8. 게시판 (getFeedbackBoard) — 센서 20번 12~15시, 날짜 필터 없음
+# 기대: asOfDate 오늘, siteName "sensor 20", days 는 수집일 내림차순, analysis.responseCounts 4행
+POST {{url}}/rest/v1/rpc/get_feedback_board
+apikey: {{key}}
+Content-Type: application/json
+
+{ "p_sensor_no": 20, "p_slot_start_hour": 12, "p_collection_date": null }
+
+
+### FB9. 게시판 없는 시간대 (10시)
+# 기대: 400, INVALID_INPUT
+POST {{url}}/rest/v1/rpc/get_feedback_board
+apikey: {{key}}
+Content-Type: application/json
+
+{ "p_sensor_no": 20, "p_slot_start_hour": 10 }
+
+
 ### ---------------------------------------------------------------------
 ### [4단계-의뢰] 우왕이의 현장 의뢰 get_field_quests · claim_quest_prompt (§12)
 ###   안내 확보는 (사용자, KST 안내일, 센서, 시간대) 키당 한 번. 9~21시 사이에 실행한다.

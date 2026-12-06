@@ -11,6 +11,9 @@ import com.opensrc.cet.data.FeedbackResult;
 import com.opensrc.cet.data.FeedbackRow;
 import com.opensrc.cet.data.FeedbackSlot;
 import com.opensrc.cet.data.FeedbackSlots;
+import com.opensrc.cet.data.FeedbackBoard;
+import com.opensrc.cet.data.BoardDay;
+import com.opensrc.cet.data.BoardPost;
 import com.opensrc.cet.data.FieldQuests;
 import com.opensrc.cet.data.QuestPrompt;
 import com.opensrc.cet.data.FeltHumidity;
@@ -252,6 +255,37 @@ final class TeamDbJson {
             }
         }
         return counts;
+    }
+
+    // ── §12 게시판 ─────────────────────────────────────────────
+
+    static FeedbackBoard feedbackBoard(JSONObject o) throws JSONException {
+        List<BoardDay> days = new ArrayList<>();
+        JSONArray d = o.getJSONArray("days");
+        for (int i = 0; i < d.length(); i++) {
+            JSONObject day = d.getJSONObject(i);
+            List<BoardPost> posts = new ArrayList<>();
+            JSONArray p = day.getJSONArray("posts");
+            for (int j = 0; j < p.length(); j++) {
+                JSONObject post = p.getJSONObject(j);
+                List<Issue> issues = new ArrayList<>();
+                JSONArray arr = post.getJSONArray("issues");
+                for (int k = 0; k < arr.length(); k++) {
+                    issues.add(Issue.valueOf(arr.getString(k)));
+                }
+                posts.add(new BoardPost(
+                        UUID.fromString(post.getString("feedbackId")),
+                        instant(post.getString("submittedAt")),
+                        post.getInt("evidenceCount"),
+                        FeltTemp.valueOf(post.getString("feltTemp")),
+                        FeltHumidity.valueOf(post.getString("feltHumidity")),
+                        issues,
+                        optString(post, "memo")));
+            }
+            days.add(new BoardDay(LocalDate.parse(day.getString("collectionDate")), posts));
+        }
+        return new FeedbackBoard(LocalDate.parse(o.getString("asOfDate")), o.getString("siteName"),
+                days, analysisInputs(o.getJSONObject("analysis")));
     }
 
     // ── §12 현장 의뢰 ──────────────────────────────────────────

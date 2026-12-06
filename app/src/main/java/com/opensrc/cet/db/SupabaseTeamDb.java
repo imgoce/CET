@@ -12,6 +12,7 @@ import com.opensrc.cet.data.FeedResult;
 import com.opensrc.cet.data.FeedbackInput;
 import com.opensrc.cet.data.FeedbackResult;
 import com.opensrc.cet.data.FeedbackSlots;
+import com.opensrc.cet.data.FeedbackBoard;
 import com.opensrc.cet.data.FieldQuests;
 import com.opensrc.cet.data.QuestPrompt;
 import com.opensrc.cet.data.Ranking;
@@ -137,6 +138,16 @@ public final class SupabaseTeamDb implements TeamDb {
     public void getAnalysisInputs(LocalDate asOfDate, Callback<AnalysisInputs> callback) {
         call("get_analysis_inputs", params -> params.put("p_as_of_date", asOfDate.toString()),
                 TeamDbJson::analysisInputs, callback);
+    }
+
+    @Override
+    public void getFeedbackBoard(int sensorNo, int slotStartHour, LocalDate collectionDate,
+                                 Callback<FeedbackBoard> callback) {
+        call("get_feedback_board", params -> params
+                .put("p_sensor_no", sensorNo)
+                .put("p_slot_start_hour", slotStartHour)
+                .put("p_collection_date", collectionDate == null ? JSONObject.NULL : collectionDate.toString()),
+                TeamDbJson::feedbackBoard, callback);
     }
 
     @Override

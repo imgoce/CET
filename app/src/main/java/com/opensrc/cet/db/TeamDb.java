@@ -9,6 +9,7 @@ import com.opensrc.cet.data.FeedResult;
 import com.opensrc.cet.data.FeedbackInput;
 import com.opensrc.cet.data.FeedbackResult;
 import com.opensrc.cet.data.FeedbackSlots;
+import com.opensrc.cet.data.FeedbackBoard;
 import com.opensrc.cet.data.FieldQuests;
 import com.opensrc.cet.data.QuestPrompt;
 import com.opensrc.cet.data.Ranking;
@@ -72,6 +73,13 @@ public interface TeamDb {
 
     /** 집계 원자료: asOfDate(KST) 포함 최근 14일의 samples·feedbacks·responseCounts */
     void getAnalysisInputs(LocalDate asOfDate, Callback<AnalysisInputs> callback);
+
+    /**
+     * 환경 개선 게시판 (§12). 센서·시간대의 글을 수집일별로 묶어 돌려준다. collectionDate 가 null 이면 전체.
+     * 같은 스냅샷의 14일 분석 입력을 함께 준다 (summary 계산용). 실패: INVALID_INPUT
+     */
+    void getFeedbackBoard(int sensorNo, int slotStartHour, LocalDate collectionDate,
+                          Callback<FeedbackBoard> callback);
 
     /** 현장 의뢰 목록 (§12). 오늘(KST) 응답 0~9건인 센서·시간대. 실패: DB_UNAVAILABLE */
     void getFieldQuests(Callback<FieldQuests> callback);

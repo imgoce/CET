@@ -15,6 +15,8 @@ import com.opensrc.cet.data.FeedbackResult;
 import com.opensrc.cet.data.FeedbackSlot;
 import com.opensrc.cet.data.FeedbackSlots;
 import com.opensrc.cet.data.FieldQuests;
+import com.opensrc.cet.data.FeedbackBoard;
+import com.opensrc.cet.data.BoardPost;
 import com.opensrc.cet.data.Quest;
 import com.opensrc.cet.data.QuestPrompt;
 import com.opensrc.cet.data.FeltHumidity;
@@ -144,6 +146,14 @@ public class SupabaseTeamDbLiveTest {
                 TeamDbJson::analysisInputs));
         assertFalse(inputs.feedbacks.isEmpty());
         assertEquals(34 * 4, inputs.responseCounts.size());
+
+        FeedbackBoard board = ok(db.invoke("get_feedback_board", p -> p.put("p_sensor_no", 20)
+                .put("p_slot_start_hour", 12).put("p_collection_date", today.toString()), TeamDbJson::feedbackBoard));
+        assertEquals(today, board.days.get(0).collectionDate);
+        boolean mine = false;
+        for (BoardPost post : board.days.get(0).posts) mine |= post.feedbackId.equals(fb.feedbackId);
+        assertTrue("내 글이 게시판에 보인다", mine);
+        assertEquals(4, board.analysis.responseCounts.size());
 
         // 9. 현장 의뢰: 목록은 응답 10건 미만만, 지난 날짜 안내는 show=false
         FieldQuests quests = ok(db.invoke("get_field_quests", p -> p, TeamDbJson::fieldQuests));
