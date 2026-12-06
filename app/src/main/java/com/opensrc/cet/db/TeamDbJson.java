@@ -9,6 +9,8 @@ import com.opensrc.cet.data.FeedResult;
 import com.opensrc.cet.data.FeedbackInput;
 import com.opensrc.cet.data.FeedbackResult;
 import com.opensrc.cet.data.FeedbackRow;
+import com.opensrc.cet.data.FeedbackSlot;
+import com.opensrc.cet.data.FeedbackSlots;
 import com.opensrc.cet.data.FeltHumidity;
 import com.opensrc.cet.data.FeltTemp;
 import com.opensrc.cet.data.Grant;
@@ -20,6 +22,7 @@ import com.opensrc.cet.data.PetState;
 import com.opensrc.cet.data.RankRow;
 import com.opensrc.cet.data.Ranking;
 import com.opensrc.cet.data.Sample;
+import com.opensrc.cet.data.SlotResponseCount;
 import com.opensrc.cet.data.ShadowSite;
 import com.opensrc.cet.data.ShadowSites;
 import com.opensrc.cet.data.SiteEnvironment;
@@ -30,6 +33,7 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -76,8 +80,10 @@ final class TeamDbJson {
         }
         return new JSONObject()
                 .put("feedbackId", in.feedbackId.toString())
-                .put("collectionId", in.collectionId.toString())
                 .put("userId", in.userId.toString())
+                .put("sensorNo", in.sensorNo)
+                .put("collectionDate", in.collectionDate.toString())
+                .put("slotStartHour", in.slotStartHour)
                 .put("feltTemp", in.feltTemp.name())
                 .put("feltHumidity", in.feltHumidity.name())
                 .put("issues", issues)
@@ -143,11 +149,34 @@ final class TeamDbJson {
     static FeedbackResult feedbackResult(JSONObject o) throws JSONException {
         return new FeedbackResult(
                 UUID.fromString(o.getString("feedbackId")),
+                o.getInt("sensorNo"),
+                LocalDate.parse(o.getString("collectionDate")),
+                o.getInt("slotStartHour"),
                 instant(o.getString("submittedAt")),
+                o.getInt("evidenceCount"),
                 o.getInt("todayCount"),
+                o.getInt("awardedFood"),
+                o.getInt("dailyFeedbackFoodGranted"),
+                o.getInt("responseBefore"),
+                o.getInt("responseAfter"),
                 grants(o.getJSONArray("grants")),
                 o.getLong("foodBalance"),
                 o.getBoolean("replayed"));
+    }
+
+    static FeedbackSlots feedbackSlots(JSONObject o) throws JSONException {
+        List<FeedbackSlot> slots = new ArrayList<>();
+        JSONArray arr = o.getJSONArray("slots");
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject s = arr.getJSONObject(i);
+            slots.add(new FeedbackSlot(
+                    s.getInt("slotStartHour"),
+                    s.getInt("evidenceCount"),
+                    s.getBoolean("alreadySubmitted"),
+                    s.getBoolean("canSubmit"),
+                    s.getInt("previewFood")));
+        }
+        return new FeedbackSlots(LocalDate.parse(o.getString("collectionDate")), slots);
     }
 
     static SiteEnvironment siteEnvironment(JSONObject o) throws JSONException {
@@ -197,12 +226,25 @@ final class TeamDbJson {
             feedbacks.add(new FeedbackRow(
                     UUID.fromString(row.getString("feedbackId")),
                     row.getInt("sensorNo"),
-                    instant(row.getString("collectedAt")),
+                    LocalDate.parse(row.getString("collectionDate")),
+                    row.getInt("slotStartHour"),
                     FeltTemp.valueOf(row.getString("feltTemp")),
                     FeltHumidity.valueOf(row.getString("feltHumidity")),
                     issues));
         }
-        return new AnalysisInputs(samples, feedbacks);
+        List<SlotResponseCount> counts = new ArrayList<>();
+        JSONArray c = o.optJSONArray("responseCounts");
+        if (c != null) {
+            for (int i = 0; i < c.length(); i++) {
+                JSONObject row = c.getJSONObject(i);
+                counts.add(new SlotResponseCount(
+                        row.getInt("sensorNo"),
+                        row.getInt("slotStartHour"),
+                        row.getInt("responseN"),
+                        row.getBoolean("needsFeedback")));
+            }
+        }
+        return new AnalysisInputs(samples, feedbacks, counts);
     }
 
     static FeedResult feedResult(JSONObject o) throws JSONException {

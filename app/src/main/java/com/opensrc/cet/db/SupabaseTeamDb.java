@@ -11,6 +11,7 @@ import com.opensrc.cet.data.EquipResult;
 import com.opensrc.cet.data.FeedResult;
 import com.opensrc.cet.data.FeedbackInput;
 import com.opensrc.cet.data.FeedbackResult;
+import com.opensrc.cet.data.FeedbackSlots;
 import com.opensrc.cet.data.Ranking;
 import com.opensrc.cet.data.ShadowSites;
 import com.opensrc.cet.data.SiteEnvironment;
@@ -102,6 +103,13 @@ public final class SupabaseTeamDb implements TeamDb {
         call("commit_collection", params -> params
                 .put("p_input", TeamDbJson.collectionInput(input))
                 .put("p_test", testMode), TeamDbJson::collectionResult, callback);
+    }
+
+    @Override
+    public void getFeedbackSlots(UUID userId, int sensorNo, Callback<FeedbackSlots> callback) {
+        call("get_feedback_slots", params -> params
+                .put("p_user_id", userId.toString())
+                .put("p_sensor_no", sensorNo), TeamDbJson::feedbackSlots, callback);
     }
 
     @Override

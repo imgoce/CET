@@ -9,7 +9,9 @@
 
 truncate table
     public.pet_requests,
+    public.feedback_evidence,
     public.feedbacks,
+    public.feedbacks_v12,
     public.grants,
     public.first_sensor_days,
     public.test_collections,
