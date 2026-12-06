@@ -2,7 +2,6 @@ package com.opensrc.cet.analysis;
 
 import java.time.Instant;
 import java.time.LocalDate;
-import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -13,15 +12,16 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.BiConsumer;
+import java.util.function.Predicate;
 
 /** Aggregates successful getAnalysisInputs results. Adapters read the team's input DTOs. */
 public final class SiteAggregator<I extends Enum<I>> {
-    private static final ZoneId KST = ZoneId.of("Asia/Seoul");
     private static final int SLOT_COUNT = 4;
     private final LocalDate firstDate;
     private final LocalDate lastDate;
     private final List<Bucket<I>> buckets = new ArrayList<>();
     private final Set<UUID> feedbackIds = new HashSet<>();
+    private int countSlots;
 
     private SiteAggregator(LocalDate asOfDate) {
         firstDate = asOfDate.minusDays(13);
@@ -33,7 +33,28 @@ public final class SiteAggregator<I extends Enum<I>> {
         }
     }
 
+    public static <S, F, R, I extends Enum<I>> List<SiteSlot<I>> aggregateSites(LocalDate asOfDate,
+            Iterable<S> samples, Iterable<F> feedbacks, Iterable<R> responseCounts,
+            BiConsumer<SiteAggregator<I>, S> readSample, BiConsumer<SiteAggregator<I>, F> readFeedback,
+            BiConsumer<SiteAggregator<I>, R> readCount) {
+        SiteAggregator<I> aggregation = readInputs(asOfDate, samples, feedbacks, readSample, readFeedback);
+        for (R row : responseCounts) {
+            readCount.accept(aggregation, row);
+        }
+        if (aggregation.countSlots != aggregation.buckets.size()) {
+            throw new IllegalArgumentException("Incomplete SQL response counts");
+        }
+        return aggregation.results();
+    }
+
+    @Deprecated
     public static <S, F, I extends Enum<I>> List<SiteSlot<I>> aggregateSites(LocalDate asOfDate,
+            Iterable<S> samples, Iterable<F> feedbacks,
+            BiConsumer<SiteAggregator<I>, S> readSample, BiConsumer<SiteAggregator<I>, F> readFeedback) {
+        return readInputs(asOfDate, samples, feedbacks, readSample, readFeedback).results();
+    }
+
+    private static <S, F, I extends Enum<I>> SiteAggregator<I> readInputs(LocalDate asOfDate,
             Iterable<S> samples, Iterable<F> feedbacks,
             BiConsumer<SiteAggregator<I>, S> readSample, BiConsumer<SiteAggregator<I>, F> readFeedback) {
         SiteAggregator<I> aggregation = new SiteAggregator<>(asOfDate);
@@ -43,30 +64,57 @@ public final class SiteAggregator<I extends Enum<I>> {
         for (F row : feedbacks) {
             readFeedback.accept(aggregation, row);
         }
-        List<SiteSlot<I>> results = new ArrayList<>();
-        for (int i = 0; i < aggregation.buckets.size(); i++) {
-            results.add(new SiteSlot<>(1 + i / SLOT_COUNT, 9 + 3 * (i % SLOT_COUNT),
-                    aggregation.buckets.get(i)));
+        return aggregation;
+    }
+
+    private List<SiteSlot<I>> results() {
+        List<SiteSlot<I>> results = new ArrayList<>(countSlots);
+        for (int i = 0; i < buckets.size(); i++) {
+            Bucket<I> bucket = buckets.get(i);
+            // 공식 응답 수가 있는 구간만 공개
+            if (bucket.responseN != null) {
+                results.add(new SiteSlot<>(1 + i / SLOT_COUNT, 9 + 3 * (i % SLOT_COUNT), bucket));
+            }
         }
         return Collections.unmodifiableList(results);
     }
 
-    private Bucket<I> bucket(int sensor, ZonedDateTime local) {
-        LocalDate day = local.toLocalDate();
-        int hour = local.getHour();
-        if (!SensorRegistry.isRegistered(sensor) || day.isBefore(firstDate) || day.isAfter(lastDate)
-                || hour < 9 || hour >= 21) {
+    public static <R> List<R> selectFieldQuests(Iterable<R> responseCounts, Predicate<R> needsFeedback) {
+        List<R> quests = new ArrayList<>();
+        for (R row : responseCounts) {
+            if (needsFeedback.test(row)) quests.add(row);
+        }
+        return Collections.unmodifiableList(quests);
+    }
+
+    private Bucket<I> bucket(int sensor, int slotStartHour) {
+        if (!SensorRegistry.isRegistered(sensor) || !FeedbackRules.validSlot(slotStartHour)) {
             return null;
         }
-        return buckets.get((sensor - 1) * SLOT_COUNT + (hour - 9) / 3);
+        return buckets.get((sensor - 1) * SLOT_COUNT + (slotStartHour - 9) / 3);
+    }
+
+    private boolean inPeriod(LocalDate day) {
+        return day != null && !day.isBefore(firstDate) && !day.isAfter(lastDate);
+    }
+
+    public void addResponseCount(int sensorNo, int slotStartHour, int responseN, boolean needsFeedback) {
+        Bucket<I> bucket = bucket(sensorNo, slotStartHour);
+        if (bucket == null || responseN < 0 || bucket.responseN != null) {
+            throw new IllegalArgumentException("Invalid or duplicate SQL response count");
+        }
+        bucket.responseN = responseN;
+        bucket.needsFeedback = needsFeedback;
+        countSlots++;
     }
 
     public void addSample(int sensor, Instant measuredAt, Double temperatureC, Double humidityRh) {
         if (measuredAt == null || SensorRegistry.hasUnavailableTemperatureAndHumidity(sensor)) {
             return;
         }
-        Bucket<I> bucket = bucket(sensor, measuredAt.atZone(KST));
-        if (bucket == null || !bucket.measuredTimes.add(measuredAt)) {
+        ZonedDateTime local = measuredAt.atZone(FeedbackRules.KST);
+        Bucket<I> bucket = bucket(sensor, FeedbackRules.slotStart(local.getHour()));
+        if (!inPeriod(local.toLocalDate()) || bucket == null || !bucket.measuredTimes.add(measuredAt)) {
             return;
         }
         if (temperatureC != null && temperatureC >= -30 && temperatureC <= 50) {
@@ -77,15 +125,19 @@ public final class SiteAggregator<I extends Enum<I>> {
         }
     }
 
-    /** Inputs are accepted operational feedback, already validated at submission. */
     public void addFeedback(UUID feedbackId, int sensor, Instant collectedAt,
             String feltTemp, String feltHumidity, List<I> issues) {
-        if (collectedAt == null || feedbackId == null || issues == null) {
-            return;
+        if (collectedAt != null) {
+            ZonedDateTime local = collectedAt.atZone(FeedbackRules.KST);
+            addFeedback(feedbackId, sensor, local.toLocalDate(), FeedbackRules.slotStart(local.getHour()),
+                    feltTemp, feltHumidity, issues);
         }
-        ZonedDateTime local = collectedAt.atZone(KST);
-        Bucket<I> bucket = bucket(sensor, local);
-        if (bucket == null) {
+    }
+
+    public void addFeedback(UUID feedbackId, int sensor, LocalDate collectionDate, int slotStartHour,
+            String feltTemp, String feltHumidity, List<I> issues) {
+        Bucket<I> bucket = bucket(sensor, slotStartHour);
+        if (bucket == null || !inPeriod(collectionDate) || feedbackId == null || issues == null) {
             return;
         }
         List<String> names = new ArrayList<>(issues.size());
@@ -95,7 +147,6 @@ public final class SiteAggregator<I extends Enum<I>> {
         if (!FeedbackRules.validAnswers(feltTemp, feltHumidity, names) || !feedbackIds.add(feedbackId)) {
             return;
         }
-        bucket.responses++;
         boolean uncomfortable = !"OK".equals(feltTemp) || !"OK".equals(feltHumidity);
         for (I issue : issues) {
             if (!"NONE".equals(issue.name())) {
@@ -105,7 +156,7 @@ public final class SiteAggregator<I extends Enum<I>> {
         }
         if (uncomfortable) {
             bucket.uncomfortable++;
-            bucket.days.add(local.toLocalDate());
+            bucket.days.add(collectionDate);
         }
     }
 
@@ -115,7 +166,8 @@ public final class SiteAggregator<I extends Enum<I>> {
         final List<Double> humidities = new ArrayList<>();
         final Set<LocalDate> days = new HashSet<>();
         final Map<I, Integer> issueCounts = new HashMap<>();
-        int responses;
+        Integer responseN;
+        boolean needsFeedback;
         int uncomfortable;
     }
 
@@ -154,13 +206,16 @@ public final class SiteAggregator<I extends Enum<I>> {
             humidityN = bucket.humidities.size();
             tempMedian = median(bucket.temperatures);
             humidityMedian = median(bucket.humidities);
-            responseN = bucket.responses;
+            responseN = bucket.responseN;
             uncomfortableN = bucket.uncomfortable;
             distinctDiscomfortDays = bucket.days.size();
             discomfortRate = responseN == 0 ? null : (double) uncomfortableN / responseN;
-            if (responseN < 10) {
+            if (uncomfortableN > responseN) {
+                throw new IllegalArgumentException("Feedback and SQL counts belong to different snapshots");
+            }
+            if (bucket.needsFeedback) {
                 status = Status.INSUFFICIENT;
-            } else if (discomfortRate >= 0.5 && distinctDiscomfortDays >= 3) {
+            } else if (discomfortRate != null && discomfortRate >= 0.5 && distinctDiscomfortDays >= 3) {
                 status = Status.CANDIDATE;
             } else {
                 status = Status.NORMAL;

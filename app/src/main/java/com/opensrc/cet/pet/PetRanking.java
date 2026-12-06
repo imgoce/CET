@@ -9,9 +9,19 @@ import java.util.NoSuchElementException;
 import java.util.Objects;
 
 public final class PetRanking {
+    public enum Badge { GOLD, SILVER, BRONZE, TOP10 }
+
     private static final int TOP_LIMIT = 50;
 
     private PetRanking() {}
+
+    public static Badge badgeForRank(int rank) {
+        if (rank < 1) throw new IllegalArgumentException("rank");
+        if (rank == 1) return Badge.GOLD;
+        if (rank == 2) return Badge.SILVER;
+        if (rank == 3) return Badge.BRONZE;
+        return rank <= 10 ? Badge.TOP10 : null;
+    }
 
     public static Result calculate(Collection<Entry> users, String userId) {
         List<Entry> sorted = new ArrayList<>(users);
@@ -81,9 +91,11 @@ public final class PetRanking {
         public final long level;
         public final long progress;
         public final PetGrowth.Stage stage;
+        public final Badge badge;
 
         private Row(int rank, Entry entry) {
             this.rank = rank;
+            this.badge = badgeForRank(rank);
             this.nickname = entry.nickname;
             this.level = entry.level;
             this.progress = entry.progress;

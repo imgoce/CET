@@ -1,15 +1,14 @@
 package com.opensrc.cet.pet;
 
+import com.opensrc.cet.data.Costumes;
+
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.ThreadLocalRandom;
 
 public final class PetCostumes {
-    private static final List<String> CATALOG = Arrays.asList("SPROUT", "RIBBON", "STAR", "CROWN");
-
     private PetCostumes() {}
 
     public static long nextDrawCost(long drawCount) {
@@ -22,7 +21,7 @@ public final class PetCostumes {
         if (foodBalance < 0) throw new IllegalArgumentException("foodBalance");
         long cost = nextDrawCost(drawCount);
         if (PetGrowth.stageFor(level) != PetGrowth.Stage.ADULT) return PetActionError.LEVEL_LOCKED;
-        if (ownedCostumes.containsAll(CATALOG)) return PetActionError.ALL_OWNED;
+        if (ownedCostumes.containsAll(Costumes.ALL)) return PetActionError.ALL_OWNED;
         if (foodBalance < cost) return PetActionError.INSUFFICIENT_FOOD;
         return null;
     }
@@ -36,7 +35,7 @@ public final class PetCostumes {
         }
 
         // 미보유 장식 중 균등 추첨
-        List<String> remaining = new ArrayList<>(CATALOG);
+        List<String> remaining = new ArrayList<>(Costumes.ALL);
         remaining.removeAll(inventory);
         String drawn = remaining.get(ThreadLocalRandom.current().nextInt(remaining.size()));
         inventory.add(drawn);
@@ -46,7 +45,7 @@ public final class PetCostumes {
 
     public static EquipResult equip(Collection<String> ownedCostumes, String equippedCostume,
                                    String selectedCostume) {
-        if (selectedCostume != null && !CATALOG.contains(selectedCostume)) {
+        if (selectedCostume != null && !Costumes.ALL.contains(selectedCostume)) {
             return new EquipResult(equippedCostume, PetActionError.INVALID_INPUT);
         }
         if (selectedCostume != null && !ownedCostumes.contains(selectedCostume)) {

@@ -1,9 +1,13 @@
 package com.opensrc.cet.analysis;
 
+import com.opensrc.cet.data.MapMarker;
+
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.TreeMap;
@@ -27,20 +31,21 @@ public final class CollectionWindowSelector<T> {
         this.rssiDbm = rssiDbm;
     }
 
-    /**
-     * Selects from validated measurements. The caller supplies the session-aligned window start
-     * and identifies measurements already handled for the current user by sensor and measuredAt.
-     * A globally stored sample can still be new to this user. Keep the returned candidate
-     * together with the window ID when dispatching or retrying the selected measurements.
-     * An incomplete window is absent. A completed window can have no eligible measurements.
-     */
     public Optional<Selection<T>> select(Instant windowStartAt, Instant closedAt,
-            Iterable<T> measurements, BiPredicate<Integer, Instant> alreadyHandled) {
+            Iterable<T> measurements, BiPredicate<Integer, Instant> alreadyCredited) {
+        return select(windowStartAt, closedAt, measurements, alreadyCredited,
+                null, null, Collections.emptyList());
+    }
+
+    public Optional<Selection<T>> select(Instant windowStartAt, Instant closedAt,
+            Iterable<T> measurements, BiPredicate<Integer, Instant> alreadyCredited,
+            Double phoneLatitude, Double phoneLongitude, Iterable<MapMarker> sites) {
         Instant windowEndAt = windowStartAt.plusSeconds(WINDOW_SECONDS);
         if (closedAt.isBefore(windowEndAt)) {
             return Optional.empty();
         }
 
+        TreeMap<Integer, T> lastReceived = new TreeMap<>();
         TreeMap<Integer, T> latest = new TreeMap<>();
         for (T measurement : measurements) {
             Instant received = collectedAt.apply(measurement);
@@ -48,24 +53,55 @@ public final class CollectionWindowSelector<T> {
                 continue;
             }
             int number = sensorNo.applyAsInt(measurement);
-            Instant timestamp = measuredAt.apply(measurement);
-            if (!alreadyHandled.test(number, timestamp)) {
+            T previous = lastReceived.get(number);
+            if (previous == null || !received.isBefore(collectedAt.apply(previous))) {
+                lastReceived.put(number, measurement);
+            }
+            if (!alreadyCredited.test(number, measuredAt.apply(measurement))) {
                 latest.merge(number, measurement, this::preferLatest);
             }
         }
 
-        OptionalInt candidate = OptionalInt.empty();
-        int strongestRssi = Integer.MIN_VALUE;
-        for (T measurement : latest.values()) {
-            int rssi = rssiDbm.applyAsInt(measurement);
-            // Entries are in sensor-number order, so a tie keeps the smaller number.
-            if (!candidate.isPresent() || rssi > strongestRssi) {
-                candidate = OptionalInt.of(sensorNo.applyAsInt(measurement));
-                strongestRssi = rssi;
+        Map<Integer, Double> distances = new HashMap<>();
+        if (validCoordinates(phoneLatitude, phoneLongitude)) {
+            for (MapMarker site : sites) {
+                if (lastReceived.containsKey(site.sensorNo) && validCoordinates(site.latitude, site.longitude)) {
+                    distances.put(site.sensorNo, distanceMeters(phoneLatitude, phoneLongitude,
+                            site.latitude, site.longitude));
+                }
             }
         }
-        return Optional.of(new Selection<>(
-                Collections.unmodifiableList(new ArrayList<>(latest.values())), candidate));
+        T observation = nearest(lastReceived, distances);
+        T candidate = nearest(latest, distances);
+        return Optional.of(new Selection<>(Collections.unmodifiableList(new ArrayList<>(latest.values())),
+                candidate == null ? OptionalInt.empty() : OptionalInt.of(sensorNo.applyAsInt(candidate)),
+                observation));
+    }
+
+    private static boolean validCoordinates(Double lat, Double lon) {
+        return lat != null && lon != null && lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180;
+    }
+
+    private static double distanceMeters(double lat1, double lon1, double lat2, double lon2) {
+        double sinLat = Math.sin(Math.toRadians(lat2 - lat1) / 2);
+        double sinLon = Math.sin(Math.toRadians(lon2 - lon1) / 2);
+        double a = sinLat * sinLat + Math.cos(Math.toRadians(lat1)) * Math.cos(Math.toRadians(lat2))
+                * sinLon * sinLon;
+        return 2 * 6_371_000 * Math.asin(Math.min(1, Math.sqrt(a)));
+    }
+
+    private T nearest(TreeMap<Integer, T> readings, Map<Integer, Double> distances) {
+        T closest = null;
+        double shortest = Double.POSITIVE_INFINITY;
+        // 같은 거리는 센서 번호순
+        for (Map.Entry<Integer, T> entry : readings.entrySet()) {
+            Double distance = distances.get(entry.getKey());
+            if (distance != null && distance < shortest) {
+                shortest = distance;
+                closest = entry.getValue();
+            }
+        }
+        return closest;
     }
 
     private T preferLatest(T previous, T incoming) {
@@ -81,9 +117,16 @@ public final class CollectionWindowSelector<T> {
         private final List<T> measurements;
         private final OptionalInt candidateSensorNo;
 
-        private Selection(List<T> measurements, OptionalInt candidateSensorNo) {
+        private final T petObservation;
+
+        private Selection(List<T> measurements, OptionalInt candidateSensorNo, T petObservation) {
             this.measurements = measurements;
             this.candidateSensorNo = candidateSensorNo;
+            this.petObservation = petObservation;
+        }
+
+        public Optional<T> petObservation() {
+            return Optional.ofNullable(petObservation);
         }
 
         public List<T> measurements() {
