@@ -9,7 +9,10 @@
       <LinearLayout android:id="@+id/zoom" android:orientation="vertical" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="bottom|end" android:layout_margin="8dp"/>
     </FrameLayout>
     <ScrollView android:layout_width="244dp" android:layout_height="match_parent">
-      <LinearLayout android:id="@+id/sheet" android:orientation="vertical" android:paddingHorizontal="16dp" android:paddingTop="10dp" android:paddingBottom="8dp" android:layout_width="match_parent" android:layout_height="wrap_content"/>
+      <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
+        <LinearLayout android:id="@+id/map_notice" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:paddingHorizontal="12dp"/>
+        <LinearLayout android:id="@+id/sheet" android:orientation="vertical" android:paddingHorizontal="16dp" android:paddingTop="10dp" android:paddingBottom="8dp" android:layout_width="match_parent" android:layout_height="wrap_content"/>
+      </LinearLayout>
     </ScrollView>
   </LinearLayout>
 </LinearLayout>

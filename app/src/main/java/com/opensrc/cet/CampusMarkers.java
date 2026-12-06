@@ -44,6 +44,22 @@ final class CampusMarkers extends View {
   private LatLng pet;
   private PetEnvironment environment;
   private int selected;
+  private String bubbleTitle, bubbleValues;
+  void bubble(String title, String values) {
+    bubbleTitle = title;
+    bubbleValues = values;
+    invalidate();
+  }
+  private java.util.Set<Integer> quests = java.util.Collections.emptySet();
+  private final java.util.Set<Integer> shadow = new java.util.HashSet<>();
+
+  void quests(java.util.Set<Integer> numbers) { quests = numbers; invalidate(); }
+  boolean petAt(PointF point) {
+    if (pet == null || map == null) return false;
+    PointF pos = map.getProjection().toScreenLocation(pet);
+    return Math.abs(pos.x - point.x) <= 28 * dp
+        && point.y >= pos.y - 63 * dp && point.y <= pos.y + 4 * dp;
+  }
 
   CampusMarkers(Context context, PetState state, List<MapMarker> sensors, int sensor, PetEnvironment env) {
     super(context);
@@ -84,11 +100,13 @@ final class CampusMarkers extends View {
   }
 
   void setStations(List<MapMarker> sensors) {
+    shadow.clear();
     int[] numbers = new int[sensors.size()];
     double[] points = new double[numbers.length * 2];
     for (int i = 0; i < numbers.length; i++) {
       MapMarker m = sensors.get(i);
       numbers[i] = m.sensorNo;
+      if (Boolean.TRUE.equals(m.isShadow)) shadow.add(m.sensorNo);
       points[2*i] = m.latitude;
       points[2*i+1] = m.longitude;
     }
@@ -130,7 +148,24 @@ final class CampusMarkers extends View {
       drawPlaceNames(c);
     }
     drawStations(c);
-    if (pos != null) art.draw(c, pos.x, pos.y-29*dp, 67*dp, level, costume, environment);
+    if (pos != null) {
+      art.draw(c, pos.x, pos.y-29*dp, 67*dp, level, costume, environment);
+      if (bubbleTitle != null) drawBubble(c, pos);
+    }
+  }
+
+  private void drawBubble(Canvas c, PointF pos) {
+    text.setTypeface(Typeface.DEFAULT_BOLD);
+    text.setTextSize(12 * dp);
+    float width = Math.max(text.measureText(bubbleTitle), text.measureText(bubbleValues)) + 20 * dp;
+    float x = Math.max(width / 2, Math.min(getWidth() - width / 2, pos.x));
+    float y = pos.y - 66 * dp;
+    if (y < 40 * dp) y = pos.y + 46 * dp;
+    pins.setColor(0xfffcf5f7);
+    c.drawRoundRect(x - width/2, y - 37*dp, x + width/2, y, 10*dp, 10*dp, pins);
+    text.setColor(primary);
+    c.drawText(bubbleTitle, x, y - 22*dp, text);
+    c.drawText(bubbleValues, x, y - 6*dp, text);
   }
 
   private void drawPlaceNames(Canvas c) {
@@ -171,6 +206,16 @@ final class CampusMarkers extends View {
           : SensorRegistry.isCourseSensor(sensorNos[i]) ? 0xff2b7a78 : 0xff665568);
       c.drawCircle(x,y,12.7f*dp,pins);
       c.drawText(String.valueOf(sensorNos[i]),x,y-(text.ascent()+text.descent())/2,text);
+      if (shadow.contains(sensorNos[i])) {
+        pins.setColor(0xff865600);
+        c.drawCircle(x-12*dp, y+12*dp, 7*dp, pins);
+        c.drawText("+", x-12*dp, y+16*dp, text);
+      }
+      if (quests.contains(sensorNos[i])) {
+        pins.setColor(primary);
+        c.drawCircle(x+12*dp, y-12*dp, 8*dp, pins);
+        c.drawText("!", x+12*dp, y-8*dp, text);
+      }
     }
   }
 }

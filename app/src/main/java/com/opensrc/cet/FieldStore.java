@@ -10,6 +10,7 @@ import com.opensrc.cet.db.TeamDbResult;
 import com.opensrc.cet.map.SensorMapRepository;
 import com.opensrc.cet.pet.HungerReminder;
 import com.opensrc.cet.pet.PetEnvironment;
+import com.opensrc.cet.pet.PetCostumes;
 import java.text.Normalizer;
 import java.time.*;
 import java.util.*;
@@ -35,6 +36,7 @@ final class FieldStore {
   }
 
   final SharedPreferences device;
+  final ReviewField review;
   private final Context context;
   private final TeamDb db;
   private final SensorMapRepository sensors;
@@ -48,9 +50,18 @@ final class FieldStore {
   /** 응답이 유실돼 다시 누른 등록은 같은 requestId 로 보내 중복 등록을 막는다 (US-1-3) */
   private final Map<String, UUID> registerRequests = new HashMap<>();
 
-  FieldStore(Context c) {
+  FieldStore(Context c, boolean preview) {
     context = c.getApplicationContext();
-    device = c.getSharedPreferences("device", 0);
+    device = c.getSharedPreferences(preview ? "field_review_settings" : "device", 0);
+    review = preview ? new ReviewField(c.getSharedPreferences("field_review_v151", 0)) : null;
+    if (preview) {
+      db = null;
+      sensors = null;
+      id = new UUID(0, 1);
+      nickname = "테스트 탐사대";
+      account = review.prefs;
+      return;
+    }
     db = AppServices.teamDb();
     sensors = SensorMapRepository.get(c);
     String active = device.getString("active", null);
@@ -126,7 +137,7 @@ final class FieldStore {
   }
 
   boolean loaded() {
-    return user != null;
+    return review != null || user != null;
   }
 
   /** 앱을 다시 켰을 때와 화면에 돌아왔을 때 서버의 최신 상태를 읽는다 */
@@ -152,8 +163,11 @@ final class FieldStore {
   /** 서버 값을 아직 못 받았으면 닉네임과 기본 펫을 보여준다 */
   UserState state() {
     if (user != null) return user;
-    PetState empty =
-        new PetState(1, 0, 0, PetStage.EGG, 0, 24, Collections.emptyList(), null);
+    long reviewBalance = review == null ? 0 : review.prefs.getInt("daily", 0);
+    PetState empty = new PetState(1, 0, reviewBalance, PetStage.EGG, 0,
+        PetCostumes.nextDrawCost(0),
+        review == null ? Collections.emptyList() : new ArrayList<>(review.prefs.getStringSet("outfits", Collections.emptySet())),
+        review == null ? null : review.prefs.getString("outfit", null));
     return new UserState(
         id == null ? new UUID(0, 0) : id, nickname == null ? "" : nickname, empty, 0, 0, 0, 0);
   }
@@ -201,7 +215,31 @@ final class FieldStore {
         });
   }
 
+  void sampleOutfit(Drawn done) {
+    if (review == null) throw new IllegalStateException("Test mode required");
+    Set<String> owned = new HashSet<>(review.prefs.getStringSet("outfits", Collections.emptySet()));
+    List<String> remaining = new ArrayList<>(Costumes.ALL);
+    remaining.removeAll(owned);
+    if (remaining.isEmpty()) {
+      done.run(null, "테스트 의상을 모두 모았어요.");
+      return;
+    }
+    String code = remaining.get(java.util.concurrent.ThreadLocalRandom.current().nextInt(remaining.size()));
+    owned.add(code);
+    review.prefs.edit().putStringSet("outfits", owned).apply();
+    done.run(code, null);
+  }
+
   void equip(String code, Done done) {
+    if (review != null) {
+      if (code != null && !review.prefs.getStringSet("outfits", Collections.emptySet()).contains(code)) {
+        done.run("먼저 테스트 뽑기로 획득해 주세요.");
+        return;
+      }
+      review.prefs.edit().putString("outfit", code).apply();
+      done.run(null);
+      return;
+    }
     UUID who = id;
     db.equipCostume(
         who,
@@ -245,7 +283,7 @@ final class FieldStore {
 
   /** 공용 API 1 에서 받은 센서 (마지막 성공 응답은 기기에 저장돼 있다) */
   List<MapMarker> markers() {
-    return sensors.markers();
+    return review == null ? sensors.markers() : review.markers();
   }
 
   SensorMapRepository sensorMap() {
@@ -266,7 +304,7 @@ final class FieldStore {
   /** 선택 지점의 팀 DB 환경값을 다시 읽는다. 도착하면 onChange 로 알린다 */
   void loadEnvironment() {
     int n = selected();
-    if (n == 0) return;
+    if (review != null || n == 0) return;
     db.getSiteEnvironment(
         n,
         r -> {
@@ -281,12 +319,38 @@ final class FieldStore {
   SiteEnvironment environment() {
     int n = selected();
     if (n == 0) return new SiteEnvironment(0, "지점을 선택해 주세요", null, null, null, null, null, null);
+    if (review != null) for (MapMarker m : review.markers()) {
+      if (m.sensorNo == n) return new SiteEnvironment(n, "센서 " + n, m.temperatureC,
+          m.lastSeenAt, null, null, null, null);
+    }
     if (env != null && env.sensorNo == n) return env;
     return new SiteEnvironment(n, "센서 " + n, null, null, null, null, null, null);
   }
 
+  // BLE 담당자가 완료 구간에서 선정한 마지막 수신값을 넘기는 UI 연결점.
+  void received(Measurement m, String siteName) {
+    if (account == null || m == null) return;
+    SharedPreferences.Editor edit = account.edit().putInt("rx.sensor", m.sensorNo)
+        .putString("rx.site", siteName).putLong("rx.at", m.collectedAt.toEpochMilli());
+    edit.putString("rx.temp", m.temperatureC == null ? null : m.temperatureC.toString());
+    edit.putString("rx.humidity", m.humidityRh == null ? null : m.humidityRh.toString());
+    edit.apply();
+    onChange.run();
+  }
+
+  SiteEnvironment lastReceived() {
+    if (account == null || !account.contains("rx.at")) {
+      return new SiteEnvironment(0, "", null, null, null, null, null, null);
+    }
+    Instant at = Instant.ofEpochMilli(account.getLong("rx.at", 0));
+    String temp = account.getString("rx.temp", null), humidity = account.getString("rx.humidity", null);
+    return new SiteEnvironment(account.getInt("rx.sensor", 0), account.getString("rx.site", ""),
+        temp == null ? null : Double.valueOf(temp), at,
+        humidity == null ? null : Double.valueOf(humidity), at, null, null);
+  }
+
   PetEnvironment petEnvironment() {
-    SiteEnvironment e = environment();
+    SiteEnvironment e = lastReceived();
     if (e.sensorNo == 0) return PetEnvironment.resolve("MISSING", "MISSING");
     try {
       SiteEnvironmentRules r = new SiteEnvironmentRules(e.sensorNo);
@@ -297,75 +361,6 @@ final class FieldStore {
     } catch (IllegalArgumentException unregistered) {
       return PetEnvironment.resolve("MISSING", "MISSING");
     }
-  }
-
-  // ---------- 모의 수집·피드백 (BLE 수집 코드가 들어오면 실제 commitCollection·submitFeedback 으로 교체) ----------
-
-  String feedbackProblem(long now) {
-    long at = account.getLong("receiptAt", 0);
-    if (at == 0) return "피드백을 남길 승인 수집 기록이 없어요.";
-    if (account.getBoolean("sent", false)) return "이 수집 기록에는 이미 피드백을 남겼어요.";
-    if (now < at || now - at > 600) return "수집 후 10분이 지나 입력 시간이 끝났어요.";
-    if (countToday() >= 3) return "오늘 남길 수 있는 피드백 3건을 모두 사용했어요.";
-    return null;
-  }
-
-  void makeReceipt() {
-    account
-        .edit()
-        .putString("receipt", UUID.randomUUID().toString())
-        .putLong("receiptAt", Instant.now().getEpochSecond())
-        .putInt("receiptSensor", selected() == 0 ? 7 : selected())
-        .putBoolean("sent", false)
-        .apply();
-  }
-
-  // 계약 v1.5.1-r3 §09: 피드백 단위 = (센서, KST 수집일, 3시간대 9·12·15·18시)
-  int receiptSensor() {
-    return account.getInt("receiptSensor", 0);
-  }
-
-  LocalDate receiptDate() {
-    return Instant.ofEpochSecond(account.getLong("receiptAt", 0))
-        .atZone(ZoneId.of("Asia/Seoul"))
-        .toLocalDate();
-  }
-
-  /** 9·12·15·18, 시간대 밖이면 -1 */
-  int receiptSlot() {
-    int h =
-        Instant.ofEpochSecond(account.getLong("receiptAt", 0))
-            .atZone(ZoneId.of("Asia/Seoul"))
-            .getHour();
-    return h < 9 || h >= 21 ? -1 : 9 + (h - 9) / 3 * 3;
-  }
-
-  private String day() {
-    return "submitted." + LocalDate.now(ZoneId.of("Asia/Seoul"));
-  }
-
-  int countToday() {
-    return account.getInt(day(), 0);
-  }
-
-  String submit(FeedbackInput f) {
-    String problem = feedbackProblem(Instant.now().getEpochSecond());
-    if (problem != null) return problem;
-    if (!id.equals(f.userId)
-        || f.sensorNo != receiptSensor()
-        || !f.collectionDate.equals(receiptDate())
-        || f.slotStartHour != receiptSlot()) return "수집 기록이 바뀌었어요.";
-    if (f.issues.isEmpty()
-        || (f.issues.size() > 1 && f.issues.contains(Issue.NONE))
-        || (f.memo != null && f.memo.codePointCount(0, f.memo.length()) > 100))
-      return "선택 항목과 메모를 확인해 주세요.";
-    String dateKey = day();
-    account
-        .edit()
-        .putBoolean("sent", true)
-        .putInt(dateKey, account.getInt(dateKey, 0) + 1)
-        .apply();
-    return null;
   }
 
   // ---------- 공통 ----------
@@ -386,9 +381,9 @@ final class FieldStore {
       case LEVEL_LOCKED:
         return "성체가 되는 Lv.16에 열려요.";
       case ALL_OWNED:
-        return "장식 4종을 모두 모았어요.";
+        return "코스튬을 모두 모았어요.";
       case NOT_OWNED:
-        return "보유하지 않은 장식이에요.";
+        return "보유하지 않은 코스튬이에요.";
       case DB_UNAVAILABLE:
         return "연결 실패, 다시 시도해 주세요.";
       default:
@@ -397,18 +392,6 @@ final class FieldStore {
   }
 
   static String costumeName(String code) {
-    if (code == null) return "기본 모습";
-    switch (code) {
-      case "SPROUT":
-        return "새싹";
-      case "RIBBON":
-        return "리본";
-      case "STAR":
-        return "별";
-      case "CROWN":
-        return "왕관";
-      default:
-        return code;
-    }
+    return Costumes.name(code);
   }
 }

@@ -124,11 +124,12 @@ class Ui extends Activity {
     b.setAlpha(.52f);
   }
 
-  void smallTag(LinearLayout p, String s) {
+  TextView smallTag(LinearLayout p, String s) {
     TextView v = txt(s, 12, primary, true);
     pad(v, 10, 6);
     v.setBackground(shape(paper, 16, true));
     p.addView(v, new LinearLayout.LayoutParams(-2, -2));
+    return v;
   }
 
   ProgressBar bar(LinearLayout p, int current, int max) {

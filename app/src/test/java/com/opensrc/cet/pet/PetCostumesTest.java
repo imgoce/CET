@@ -4,7 +4,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 
-import java.util.Arrays;
+import com.opensrc.cet.data.Costumes;
 import java.util.Collections;
 import org.junit.Test;
 
@@ -48,7 +48,7 @@ public class PetCostumesTest {
 
     @Test
     public void 전부_보유하면_ALL_OWNED() {
-        assertEquals(PetActionError.ALL_OWNED, PetCostumes.drawError(16, 1000, 4,
-                Arrays.asList("SPROUT", "RIBBON", "STAR", "CROWN")));
+        assertEquals(PetActionError.ALL_OWNED, PetCostumes.drawError(16, 1000, Costumes.ALL.size(),
+                Costumes.ALL));
     }
 }

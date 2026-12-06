@@ -30,16 +30,17 @@ final class CampusMap {
   private final CampusMarkers markers;
   private final float density;
   private final IntConsumer onStation;
-  private final Runnable onExplore;
+  private final Runnable onExplore, onPet;
   private MapLibreMap map;
   private LatLng fix;
   private boolean following, started, resumed, closed;
 
   CampusMap(FrameLayout host, Bundle previous, boolean follow, PetState state, List<MapMarker> sensors,
-      int sensor, PetEnvironment env, IntConsumer onStation, Runnable onExplore) {
+      int sensor, PetEnvironment env, IntConsumer onStation, Runnable onPet, Runnable onExplore) {
     Context context = host.getContext();
     MapLibre.getInstance(context);
     this.onStation = onStation;
+    this.onPet = onPet;
     this.onExplore = onExplore;
     this.following = follow;
     markers = new CampusMarkers(context, state, sensors, sensor, env);
@@ -100,11 +101,17 @@ final class CampusMap {
   }
 
   private boolean pickSensor(LatLng tap) {
-    int number = markers.sensorAt(map.getProjection().toScreenLocation(tap));
+    android.graphics.PointF point = map.getProjection().toScreenLocation(tap);
+    if (markers.petAt(point)) { onPet.run(); return true; }
+    int number = markers.sensorAt(point);
     if (number < 0) return false;
     onStation.accept(number);
     return true;
   }
+
+  void bubble(String title, String values) { markers.bubble(title, values); }
+
+  void quests(java.util.Set<Integer> numbers) { markers.quests(numbers); }
 
   void select(int sensor, PetEnvironment env) { markers.select(sensor, env); }
 
