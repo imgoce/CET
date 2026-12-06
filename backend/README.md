@@ -86,7 +86,8 @@ backend/
 │   ├── 20261125010000_contract_v12_collections.sql  # 수집 저장·음영지역·수집 보상
 │   ├── 20261125020000_contract_v12_feedback.sql     # 현장 피드백·보상
 │   ├── 20261125030000_contract_v12_pet.sql          # 먹이 주기·장식 뽑기·착용·랭킹
-│   └── 20261125040000_contract_v12_queries.sql      # 선택 지점 환경값·집계 원자료 조회
+│   ├── 20261125040000_contract_v12_queries.sql      # 선택 지점 환경값·집계 원자료 조회
+│   └── 20261206000000_contract_v151_draw_cost.sql   # 계약서 v1.5.1: 뽑기 비용 50 + drawCount
 ├── supabase/dev_reset.sql   # ⚠️ 개발용: 운영 데이터 전체 초기화 (필요할 때만 수동 실행)
 └── tests/
     ├── api.http        # REST Client 테스트 (위에서부터 순서대로 Send Request)

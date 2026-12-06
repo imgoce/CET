@@ -62,7 +62,7 @@ public class SupabaseTeamDbTest {
     @Test
     public void registerUser_요청형식과_UserState_해석() throws Exception {
         http.response = new HttpTransport.Response(200, "{\"pet\": {\"level\": 1, \"stage\": \"EGG\", \"progress\": 0,"
-                + " \"drawCount\": 0, \"foodBalance\": 0, \"nextDrawCost\": 24, \"ownedCostumes\": [],"
+                + " \"drawCount\": 0, \"foodBalance\": 0, \"nextDrawCost\": 50, \"ownedCostumes\": [],"
                 + " \"equippedCostume\": null}, \"userId\": \"b64d28cf-c21e-4c63-8d21-28321a9b9e33\","
                 + " \"nickname\": \"t27630\", \"normalTotal\": 0, \"shadowTotal\": 0, \"normalRemainder\": 0,"
                 + " \"shadowRemainder\": 0}");
@@ -79,7 +79,7 @@ public class SupabaseTeamDbTest {
         assertTrue(r.ok);
         assertEquals("t27630", r.data.nickname);
         assertEquals(PetStage.EGG, r.data.pet.stage);
-        assertEquals(24, r.data.pet.nextDrawCost);
+        assertEquals(50, r.data.pet.nextDrawCost);
         assertNull(r.data.pet.equippedCostume);
         assertTrue(r.data.pet.ownedCostumes.isEmpty());
     }
@@ -177,7 +177,7 @@ public class SupabaseTeamDbTest {
     @Test
     public void feedPet_진화결과() {
         http.response = new HttpTransport.Response(200, "{\"pet\": {\"level\": 16, \"stage\": \"ADULT\", \"progress\": 0,"
-                + " \"drawCount\": 0, \"foodBalance\": 199, \"nextDrawCost\": 24, \"ownedCostumes\": [],"
+                + " \"drawCount\": 0, \"foodBalance\": 199, \"nextDrawCost\": 50, \"ownedCostumes\": [],"
                 + " \"equippedCostume\": null}, \"evolved\": true, \"replayed\": false, \"leveledUp\": true}");
         TeamDbResult<FeedResult> r = await(cb -> db(false).feedPet(UUID.randomUUID(), UUID.randomUUID(), cb));
 
@@ -190,7 +190,7 @@ public class SupabaseTeamDbTest {
     @Test
     public void equipCostume_null이면_벗기기로_보낸다() throws Exception {
         http.response = new HttpTransport.Response(200, "{\"pet\": {\"level\": 16, \"stage\": \"ADULT\", \"progress\": 0,"
-                + " \"drawCount\": 1, \"foodBalance\": 1, \"nextDrawCost\": 25, \"ownedCostumes\": [\"STAR\"],"
+                + " \"drawCount\": 1, \"foodBalance\": 1, \"nextDrawCost\": 51, \"ownedCostumes\": [\"STAR\"],"
                 + " \"equippedCostume\": null}, \"replayed\": false}");
         TeamDbResult<com.opensrc.cet.data.EquipResult> r =
                 await(cb -> db(false).equipCostume(UUID.randomUUID(), UUID.randomUUID(), null, cb));
