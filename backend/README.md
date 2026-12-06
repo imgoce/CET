@@ -71,6 +71,9 @@ pub.upload(measurement, deviceId, result -> {                                   
 | `getRanking` | `get_ranking(p_user_id)` | ✅ |
 | `getSiteEnvironment` | `get_site_environment(p_sensor_no)` | ✅ |
 | `getAnalysisInputs` | `get_analysis_inputs(p_as_of_date)` — `"YYYY-MM-DD"` (KST 조회일). samples·feedbacks·responseCounts(14일 응답 수) | ✅ |
+| `getFeedbackBoard` | `get_feedback_board(p_sensor_no, p_slot_start_hour, p_collection_date)` — 수집일별 글 + 같은 스냅샷 14일 분석 입력 (summary 는 Java 에서 ⑤ 집계로 계산) | ✅ |
+| `getFieldQuests` | `get_field_quests()` — 오늘(KST) 14일 응답 수 34×4행. 응답 10건 미만을 Java 어댑터가 의뢰로 고름 | ✅ |
+| `claimQuestPrompt` | `claim_quest_prompt(p_user_id, p_collection_date, p_sensor_no, p_slot_start_hour)` — 학생·날짜·지점·시간대당 첫 유효 요청만 `show=true` | ✅ |
 
 - 응답 JSON의 필드 이름은 계약서와 같다 (`userId`, `foodBalance`, `stage: "EGG"` …).
 - 실패: HTTP 4xx + `{ "message": "<계약서 오류 코드>", "details": "<설명>" }`.
@@ -89,7 +92,10 @@ backend/
 │   ├── 20261125030000_contract_v12_pet.sql          # 먹이 주기·장식 뽑기·착용·랭킹
 │   ├── 20261125040000_contract_v12_queries.sql      # 선택 지점 환경값·집계 원자료 조회
 │   ├── 20261206000000_contract_v151_draw_cost.sql   # 계약서 v1.5.1: 뽑기 비용 50 + drawCount
-│   └── 20261206010000_contract_v151_feedback.sql    # 계약서 v1.5.1: 3시간대 피드백·14일 응답 수 SQL
+│   ├── 20261206010000_contract_v151_feedback.sql    # 계약서 v1.5.1: 3시간대 피드백·14일 응답 수 SQL
+│   ├── 20261206020000_contract_v151_quests.sql      # 계약서 v1.5.1: 현장 의뢰 목록·안내 확보
+│   ├── 20261206030000_contract_v151_board.sql       # 계약서 v1.5.1: 환경 개선 게시판
+│   └── 20261206040000_contract_v151_collection.sql  # 계약서 v1.5.1: 후보 없음(null) 허용·테스트 모드 publicId 생략
 ├── supabase/dev_reset.sql   # ⚠️ 개발용: 운영 데이터 전체 초기화 (필요할 때만 수동 실행)
 └── tests/
     ├── api.http        # REST Client 테스트 (위에서부터 순서대로 Send Request)

@@ -14,6 +14,11 @@ import com.opensrc.cet.data.FeedbackInput;
 import com.opensrc.cet.data.FeedbackResult;
 import com.opensrc.cet.data.FeedbackSlot;
 import com.opensrc.cet.data.FeedbackSlots;
+import com.opensrc.cet.data.FieldQuests;
+import com.opensrc.cet.data.FeedbackBoard;
+import com.opensrc.cet.data.BoardPost;
+import com.opensrc.cet.data.Quest;
+import com.opensrc.cet.data.QuestPrompt;
 import com.opensrc.cet.data.FeltHumidity;
 import com.opensrc.cet.data.FeltTemp;
 import com.opensrc.cet.data.Issue;
@@ -142,7 +147,41 @@ public class SupabaseTeamDbLiveTest {
         assertFalse(inputs.feedbacks.isEmpty());
         assertEquals(34 * 4, inputs.responseCounts.size());
 
-        // 9. 오류 코드
+        FeedbackBoard board = ok(db.invoke("get_feedback_board", p -> p.put("p_sensor_no", 20)
+                .put("p_slot_start_hour", 12).put("p_collection_date", today.toString()), TeamDbJson::feedbackBoard));
+        assertEquals(today, board.days.get(0).collectionDate);
+        boolean mine = false;
+        for (BoardPost post : board.days.get(0).posts) mine |= post.feedbackId.equals(fb.feedbackId);
+        assertTrue("내 글이 게시판에 보인다", mine);
+        assertEquals(4, board.analysis.responseCounts.size());
+
+        // 9. 현장 의뢰: 목록은 응답 10건 미만만, 지난 날짜 안내는 show=false
+        FieldQuests quests = ok(db.invoke("get_field_quests", p -> p, TeamDbJson::fieldQuests));
+        assertEquals(today, quests.asOfDate);
+        for (Quest q : quests.quests) assertTrue(q.responseN < 10);
+        QuestPrompt past = ok(db.invoke("claim_quest_prompt", p -> p.put("p_user_id", user.userId.toString())
+                .put("p_collection_date", today.minusDays(1).toString()).put("p_sensor_no", 20)
+                .put("p_slot_start_hour", 12), TeamDbJson::questPrompt));
+        assertFalse(past.show);
+        //    지금이 시간대 안이고 그 시간대 의뢰가 있으면: 첫 요청만 true, 다른 폰의 같은 키는 false
+        int hour = java.time.ZonedDateTime.now(ZoneId.of("Asia/Seoul")).getHour();
+        if (hour >= 9 && hour < 21) {
+            int slot = 9 + (hour - 9) / 3 * 3;
+            for (Quest q : quests.quests) {
+                if (q.slotStartHour != slot) continue;
+                QuestPrompt first = ok(db.invoke("claim_quest_prompt", p -> p.put("p_user_id", user.userId.toString())
+                        .put("p_collection_date", today.toString()).put("p_sensor_no", q.sensorNo)
+                        .put("p_slot_start_hour", slot), TeamDbJson::questPrompt));
+                QuestPrompt second = ok(db.invoke("claim_quest_prompt", p -> p.put("p_user_id", user.userId.toString())
+                        .put("p_collection_date", today.toString()).put("p_sensor_no", q.sensorNo)
+                        .put("p_slot_start_hour", slot), TeamDbJson::questPrompt));
+                assertTrue(first.show);
+                assertFalse(second.show);
+                break;
+            }
+        }
+
+        // 10. 오류 코드
         TeamDbResult<UserState> missing = db.invoke("login_by_nickname", p -> p.put("p_nickname", "없는_" + nickname),
                 TeamDbJson::userState);
         assertEquals(TeamDbErrorCode.NICKNAME_NOT_FOUND, missing.error.code);

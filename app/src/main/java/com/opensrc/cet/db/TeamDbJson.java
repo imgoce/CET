@@ -11,6 +11,11 @@ import com.opensrc.cet.data.FeedbackResult;
 import com.opensrc.cet.data.FeedbackRow;
 import com.opensrc.cet.data.FeedbackSlot;
 import com.opensrc.cet.data.FeedbackSlots;
+import com.opensrc.cet.data.FeedbackBoard;
+import com.opensrc.cet.data.BoardDay;
+import com.opensrc.cet.data.BoardPost;
+import com.opensrc.cet.data.FieldQuests;
+import com.opensrc.cet.data.QuestPrompt;
 import com.opensrc.cet.data.FeltHumidity;
 import com.opensrc.cet.data.FeltTemp;
 import com.opensrc.cet.data.Grant;
@@ -67,7 +72,7 @@ final class TeamDbJson {
                 .put("userId", in.userId.toString())
                 .put("windowId", in.windowId.toString())
                 .put("windowStartAt", in.windowStartAt.toString())
-                .put("candidateSensorNo", in.candidateSensorNo)
+                .put("candidateSensorNo", in.candidateSensorNo == null ? JSONObject.NULL : in.candidateSensorNo)
                 .put("measurement", measurement)
                 .put("publicRoute", in.publicRoute.name())
                 .put("publicId", nullable(in.publicId));
@@ -232,6 +237,11 @@ final class TeamDbJson {
                     FeltHumidity.valueOf(row.getString("feltHumidity")),
                     issues));
         }
+        return new AnalysisInputs(samples, feedbacks, responseCounts(o));
+    }
+
+    /** 공통 SQL 집계 행 (responseCounts 가 없으면 빈 목록) */
+    static List<SlotResponseCount> responseCounts(JSONObject o) throws JSONException {
         List<SlotResponseCount> counts = new ArrayList<>();
         JSONArray c = o.optJSONArray("responseCounts");
         if (c != null) {
@@ -244,7 +254,48 @@ final class TeamDbJson {
                         row.getBoolean("needsFeedback")));
             }
         }
-        return new AnalysisInputs(samples, feedbacks, counts);
+        return counts;
+    }
+
+    // ── §12 게시판 ─────────────────────────────────────────────
+
+    static FeedbackBoard feedbackBoard(JSONObject o) throws JSONException {
+        List<BoardDay> days = new ArrayList<>();
+        JSONArray d = o.getJSONArray("days");
+        for (int i = 0; i < d.length(); i++) {
+            JSONObject day = d.getJSONObject(i);
+            List<BoardPost> posts = new ArrayList<>();
+            JSONArray p = day.getJSONArray("posts");
+            for (int j = 0; j < p.length(); j++) {
+                JSONObject post = p.getJSONObject(j);
+                List<Issue> issues = new ArrayList<>();
+                JSONArray arr = post.getJSONArray("issues");
+                for (int k = 0; k < arr.length(); k++) {
+                    issues.add(Issue.valueOf(arr.getString(k)));
+                }
+                posts.add(new BoardPost(
+                        UUID.fromString(post.getString("feedbackId")),
+                        instant(post.getString("submittedAt")),
+                        post.getInt("evidenceCount"),
+                        FeltTemp.valueOf(post.getString("feltTemp")),
+                        FeltHumidity.valueOf(post.getString("feltHumidity")),
+                        issues,
+                        optString(post, "memo")));
+            }
+            days.add(new BoardDay(LocalDate.parse(day.getString("collectionDate")), posts));
+        }
+        return new FeedbackBoard(LocalDate.parse(o.getString("asOfDate")), o.getString("siteName"),
+                days, analysisInputs(o.getJSONObject("analysis")));
+    }
+
+    // ── §12 현장 의뢰 ──────────────────────────────────────────
+
+    static FieldQuests fieldQuests(JSONObject o) throws JSONException {
+        return FieldQuests.select(LocalDate.parse(o.getString("asOfDate")), responseCounts(o));
+    }
+
+    static QuestPrompt questPrompt(JSONObject o) throws JSONException {
+        return new QuestPrompt(o.getBoolean("show"), o.getInt("responseN"));
     }
 
     static FeedResult feedResult(JSONObject o) throws JSONException {

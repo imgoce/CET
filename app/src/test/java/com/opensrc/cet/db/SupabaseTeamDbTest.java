@@ -12,6 +12,9 @@ import com.opensrc.cet.data.FeedResult;
 import com.opensrc.cet.data.FeedbackInput;
 import com.opensrc.cet.data.FeedbackResult;
 import com.opensrc.cet.data.FeedbackSlots;
+import com.opensrc.cet.data.FieldQuests;
+import com.opensrc.cet.data.FeedbackBoard;
+import com.opensrc.cet.data.QuestPrompt;
 import com.opensrc.cet.data.FeltHumidity;
 import com.opensrc.cet.data.FeltTemp;
 import com.opensrc.cet.data.Issue;
@@ -297,6 +300,73 @@ public class SupabaseTeamDbTest {
         assertFalse(r.data.slots.get(0).canSubmit);
         assertTrue(r.data.slots.get(1).canSubmit);
         assertEquals(12, r.data.slots.get(1).previewFood);
+    }
+
+    @Test
+    public void getFeedbackBoard_요청과_수집일별_글_분석입력() throws Exception {
+        http.response = new HttpTransport.Response(200, "{\"asOfDate\":\"2026-12-06\",\"siteName\":\"sensor 01\","
+                + "\"days\":[{\"collectionDate\":\"2026-12-06\",\"posts\":["
+                + "{\"feedbackId\":\"10000000-0000-4000-8000-000000000007\",\"submittedAt\":\"2026-12-06T09:00:00+00:00\","
+                + "\"evidenceCount\":35,\"feltTemp\":\"HOT\",\"feltHumidity\":\"OK\",\"issues\":[\"NO_SHADE\"],\"memo\":null},"
+                + "{\"feedbackId\":\"10000000-0000-4000-8000-000000000006\",\"submittedAt\":\"2026-12-06T08:30:00+00:00\","
+                + "\"evidenceCount\":31,\"feltTemp\":\"OK\",\"feltHumidity\":\"OK\",\"issues\":[\"NONE\"],\"memo\":\"좋아요\"}]}],"
+                + "\"analysis\":{\"samples\":[],\"feedbacks\":[],"
+                + "\"responseCounts\":[{\"sensorNo\":1,\"slotStartHour\":12,\"responseN\":2,\"needsFeedback\":true}]}}");
+
+        TeamDbResult<FeedbackBoard> r = await(cb -> db(false).getFeedbackBoard(1, 12, null, cb));
+
+        assertTrue(http.url.endsWith("/rest/v1/rpc/get_feedback_board"));
+        JSONObject sent = new JSONObject(http.body);
+        assertEquals(1, sent.getInt("p_sensor_no"));
+        assertEquals(12, sent.getInt("p_slot_start_hour"));
+        assertTrue(sent.isNull("p_collection_date"));
+
+        assertTrue(r.ok);
+        assertEquals("sensor 01", r.data.siteName);
+        assertEquals(1, r.data.days.size());
+        assertEquals(2, r.data.days.get(0).posts.size());
+        assertEquals(35, r.data.days.get(0).posts.get(0).evidenceCount);   // 18:00 글이 17:30 글 위
+        assertEquals(null, r.data.days.get(0).posts.get(0).memo);
+        assertEquals("좋아요", r.data.days.get(0).posts.get(1).memo);
+        assertEquals(2, r.data.analysis.responseCounts.get(0).responseN);
+    }
+
+    @Test
+    public void getFieldQuests_응답_10건_미만만_의뢰() {
+        http.response = new HttpTransport.Response(200, "{\"asOfDate\":\"2026-12-06\",\"responseCounts\":["
+                + "{\"sensorNo\":1,\"slotStartHour\":9,\"responseN\":0,\"needsFeedback\":true},"
+                + "{\"sensorNo\":1,\"slotStartHour\":12,\"responseN\":9,\"needsFeedback\":true},"
+                + "{\"sensorNo\":1,\"slotStartHour\":15,\"responseN\":10,\"needsFeedback\":false},"
+                + "{\"sensorNo\":2,\"slotStartHour\":18,\"responseN\":2,\"needsFeedback\":true}]}");
+
+        TeamDbResult<FieldQuests> r = await(cb -> db(false).getFieldQuests(cb));
+
+        assertTrue(http.url.endsWith("/rest/v1/rpc/get_field_quests"));
+        assertTrue(r.ok);
+        assertEquals(LocalDate.parse("2026-12-06"), r.data.asOfDate);
+        assertEquals(3, r.data.quests.size());
+        assertEquals(12, r.data.quests.get(1).slotStartHour);
+        assertEquals(9, r.data.quests.get(1).responseN);   // 10건이 된 15시는 빠진다
+        assertEquals(2, r.data.quests.get(2).sensorNo);
+    }
+
+    @Test
+    public void claimQuestPrompt_요청과_응답() throws Exception {
+        http.response = new HttpTransport.Response(200, "{\"show\":true,\"responseN\":2}");
+        UUID user = UUID.fromString("10000000-0000-4000-8000-000000000001");
+
+        TeamDbResult<QuestPrompt> r = await(cb -> db(false).claimQuestPrompt(
+                user, LocalDate.parse("2026-12-06"), 7, 12, cb));
+
+        assertTrue(http.url.endsWith("/rest/v1/rpc/claim_quest_prompt"));
+        JSONObject sent = new JSONObject(http.body);
+        assertEquals(user.toString(), sent.getString("p_user_id"));
+        assertEquals("2026-12-06", sent.getString("p_collection_date"));
+        assertEquals(7, sent.getInt("p_sensor_no"));
+        assertEquals(12, sent.getInt("p_slot_start_hour"));
+        assertTrue(r.ok);
+        assertTrue(r.data.show);
+        assertEquals(2, r.data.responseN);
     }
 
     @Test

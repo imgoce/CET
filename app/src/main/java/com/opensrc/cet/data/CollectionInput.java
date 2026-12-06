@@ -10,14 +10,15 @@ public final class CollectionInput {
     public final UUID userId;
     public final UUID windowId;
     public final Instant windowStartAt;
-    public final int candidateSensorNo;
+    /** 개인 기여 후보 센서. 새 후보나 비교할 GPS 가 없으면 null (기여 0회, 표본은 저장) */
+    public final Integer candidateSensorNo;
     public final Measurement measurement;
     public final PublicRoute publicRoute;
     /** 공용 API 2가 돌려준 id. TEMP_UNAVAILABLE 이면 null */
     public final Long publicId;
 
     public CollectionInput(UUID collectionId, UUID userId, UUID windowId, Instant windowStartAt,
-                           int candidateSensorNo, Measurement measurement,
+                           Integer candidateSensorNo, Measurement measurement,
                            PublicRoute publicRoute, Long publicId) {
         this.collectionId = Objects.requireNonNull(collectionId, "collectionId");
         this.userId = Objects.requireNonNull(userId, "userId");
