@@ -7,7 +7,14 @@ import static org.junit.Assert.assertTrue;
 
 import com.opensrc.cet.data.CollectionInput;
 import com.opensrc.cet.data.CollectionResult;
+import com.opensrc.cet.data.AnalysisInputs;
 import com.opensrc.cet.data.FeedResult;
+import com.opensrc.cet.data.FeedbackInput;
+import com.opensrc.cet.data.FeedbackResult;
+import com.opensrc.cet.data.FeedbackSlots;
+import com.opensrc.cet.data.FeltHumidity;
+import com.opensrc.cet.data.FeltTemp;
+import com.opensrc.cet.data.Issue;
 import com.opensrc.cet.data.GrantReason;
 import com.opensrc.cet.data.Measurement;
 import com.opensrc.cet.data.PetStage;
@@ -21,6 +28,8 @@ import org.junit.Test;
 
 import java.io.IOException;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.util.Collections;
 import java.util.Map;
 import java.util.UUID;
 
@@ -198,5 +207,115 @@ public class SupabaseTeamDbTest {
         assertTrue(r.ok);
 
         assertTrue(new JSONObject(http.body).isNull("p_costume"));
+    }
+
+    // ── v1.5.1-r3 §09·§12 피드백 ──────────────────────────────────
+
+    @Test
+    public void submitFeedback_계약서_예시_요청과_응답() throws Exception {
+        http.response = new HttpTransport.Response(200, "{\"feedbackId\":\"10000000-0000-4000-8000-000000000005\","
+                + " \"sensorNo\":1,\"collectionDate\":\"2026-12-06\",\"slotStartHour\":12,"
+                + " \"submittedAt\":\"2026-12-06T09:00:00Z\",\"evidenceCount\":35,\"todayCount\":1,"
+                + " \"awardedFood\":12,\"dailyFeedbackFoodGranted\":12,\"responseBefore\":9,\"responseAfter\":10,"
+                + " \"grants\":[{\"reason\":\"FEEDBACK\",\"food\":12}],\"foodBalance\":20,\"replayed\":false}");
+        FeedbackInput in = new FeedbackInput(
+                UUID.fromString("10000000-0000-4000-8000-000000000005"),
+                UUID.fromString("10000000-0000-4000-8000-000000000001"),
+                1, LocalDate.parse("2026-12-06"), 12, FeltTemp.HOT, FeltHumidity.OK,
+                Collections.singletonList(Issue.NO_SHADE), "오후에 그늘에서 쉴 곳이 부족했어요.");
+
+        TeamDbResult<FeedbackResult> r = await(cb -> db(false).submitFeedback(in, cb));
+
+        assertTrue(http.url.endsWith("/rest/v1/rpc/submit_feedback"));
+        JSONObject sent = new JSONObject(http.body).getJSONObject("p_input");
+        assertEquals(1, sent.getInt("sensorNo"));
+        assertEquals("2026-12-06", sent.getString("collectionDate"));
+        assertEquals(12, sent.getInt("slotStartHour"));
+        assertFalse(sent.has("collectionId"));
+        assertEquals("NO_SHADE", sent.getJSONArray("issues").getString(0));
+
+        assertTrue(r.ok);
+        assertEquals(35, r.data.evidenceCount);
+        assertEquals(12, r.data.awardedFood);
+        assertEquals(12, r.data.dailyFeedbackFoodGranted);
+        assertEquals(9, r.data.responseBefore);
+        assertEquals(10, r.data.responseAfter);
+        assertEquals(LocalDate.parse("2026-12-06"), r.data.collectionDate);
+        assertEquals(GrantReason.FEEDBACK, r.data.grants.get(0).reason);
+        assertEquals(20, r.data.foodBalance);
+    }
+
+    @Test
+    public void submitFeedback_지급0개면_grants가_비어있다() {
+        http.response = new HttpTransport.Response(200, "{\"feedbackId\":\"10000000-0000-4000-8000-000000000006\","
+                + " \"sensorNo\":2,\"collectionDate\":\"2026-12-06\",\"slotStartHour\":15,"
+                + " \"submittedAt\":\"2026-12-06T07:00:00.123+00:00\",\"evidenceCount\":30,\"todayCount\":6,"
+                + " \"awardedFood\":0,\"dailyFeedbackFoodGranted\":60,\"responseBefore\":3,\"responseAfter\":4,"
+                + " \"grants\":[],\"foodBalance\":100,\"replayed\":true}");
+        FeedbackInput in = new FeedbackInput(UUID.randomUUID(), UUID.randomUUID(), 2, LocalDate.parse("2026-12-06"),
+                15, FeltTemp.OK, FeltHumidity.OK, Collections.singletonList(Issue.NONE), null);
+
+        TeamDbResult<FeedbackResult> r = await(cb -> db(false).submitFeedback(in, cb));
+
+        assertTrue(r.ok);
+        assertEquals(0, r.data.awardedFood);
+        assertTrue(r.data.grants.isEmpty());
+        assertTrue(r.data.replayed);
+    }
+
+    @Test
+    public void submitFeedback_근거부족은_NOT_ELIGIBLE() {
+        http.response = new HttpTransport.Response(403, "{\"code\":\"PT403\",\"message\":\"NOT_ELIGIBLE\","
+                + "\"details\":\"근거가 24/30건입니다. 6건 더 수집하면 작성할 수 있습니다\",\"hint\":null}");
+        FeedbackInput in = new FeedbackInput(UUID.randomUUID(), UUID.randomUUID(), 1, LocalDate.parse("2026-12-06"),
+                12, FeltTemp.HOT, FeltHumidity.OK, Collections.singletonList(Issue.NO_SHADE), null);
+
+        TeamDbResult<FeedbackResult> r = await(cb -> db(false).submitFeedback(in, cb));
+
+        assertFalse(r.ok);
+        assertEquals(TeamDbErrorCode.NOT_ELIGIBLE, r.error.code);
+    }
+
+    @Test
+    public void getFeedbackSlots_요청과_응답() throws Exception {
+        http.response = new HttpTransport.Response(200, "{\"collectionDate\":\"2026-12-06\",\"slots\":["
+                + "{\"slotStartHour\":12,\"evidenceCount\":24,\"alreadySubmitted\":false,\"canSubmit\":false,\"previewFood\":0},"
+                + "{\"slotStartHour\":15,\"evidenceCount\":35,\"alreadySubmitted\":false,\"canSubmit\":true,\"previewFood\":12}]}");
+        UUID user = UUID.fromString("10000000-0000-4000-8000-000000000001");
+
+        TeamDbResult<FeedbackSlots> r = await(cb -> db(false).getFeedbackSlots(user, 1, cb));
+
+        assertTrue(http.url.endsWith("/rest/v1/rpc/get_feedback_slots"));
+        JSONObject sent = new JSONObject(http.body);
+        assertEquals(user.toString(), sent.getString("p_user_id"));
+        assertEquals(1, sent.getInt("p_sensor_no"));
+
+        assertTrue(r.ok);
+        assertEquals(LocalDate.parse("2026-12-06"), r.data.collectionDate);
+        assertEquals(2, r.data.slots.size());
+        assertEquals(24, r.data.slots.get(0).evidenceCount);
+        assertFalse(r.data.slots.get(0).canSubmit);
+        assertTrue(r.data.slots.get(1).canSubmit);
+        assertEquals(12, r.data.slots.get(1).previewFood);
+    }
+
+    @Test
+    public void getAnalysisInputs_responseCounts와_수집일_시간대() {
+        http.response = new HttpTransport.Response(200, "{\"samples\":[],"
+                + "\"feedbacks\":[{\"feedbackId\":\"10000000-0000-4000-8000-000000000005\",\"sensorNo\":1,"
+                + "\"collectionDate\":\"2026-12-06\",\"slotStartHour\":12,\"feltTemp\":\"HOT\","
+                + "\"feltHumidity\":\"OK\",\"issues\":[\"NO_SHADE\"]}],"
+                + "\"responseCounts\":[{\"sensorNo\":1,\"slotStartHour\":9,\"responseN\":0,\"needsFeedback\":true},"
+                + "{\"sensorNo\":1,\"slotStartHour\":12,\"responseN\":10,\"needsFeedback\":false}]}");
+
+        TeamDbResult<AnalysisInputs> r = await(cb -> db(false).getAnalysisInputs(LocalDate.parse("2026-12-06"), cb));
+
+        assertTrue(r.ok);
+        assertEquals(LocalDate.parse("2026-12-06"), r.data.feedbacks.get(0).collectionDate);
+        assertEquals(12, r.data.feedbacks.get(0).slotStartHour);
+        assertEquals(2, r.data.responseCounts.size());
+        assertTrue(r.data.responseCounts.get(0).needsFeedback);
+        assertEquals(10, r.data.responseCounts.get(1).responseN);
+        assertFalse(r.data.responseCounts.get(1).needsFeedback);
     }
 }

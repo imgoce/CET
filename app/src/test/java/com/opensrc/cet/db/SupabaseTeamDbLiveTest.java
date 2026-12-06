@@ -6,11 +6,14 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeTrue;
 
+import com.opensrc.cet.data.AnalysisInputs;
 import com.opensrc.cet.data.CollectionInput;
 import com.opensrc.cet.data.CollectionResult;
 import com.opensrc.cet.data.FeedResult;
 import com.opensrc.cet.data.FeedbackInput;
 import com.opensrc.cet.data.FeedbackResult;
+import com.opensrc.cet.data.FeedbackSlot;
+import com.opensrc.cet.data.FeedbackSlots;
 import com.opensrc.cet.data.FeltHumidity;
 import com.opensrc.cet.data.FeltTemp;
 import com.opensrc.cet.data.Issue;
@@ -27,7 +30,6 @@ import org.junit.Test;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
-import java.time.temporal.ChronoUnit;
 import java.util.Collections;
 import java.util.UUID;
 
@@ -58,39 +60,73 @@ public class SupabaseTeamDbLiveTest {
                 .put("p_request_id", UUID.randomUUID().toString()).put("p_nickname", nickname), TeamDbJson::userState));
         assertEquals(0, user.pet.foodBalance);
 
-        // 2. 정상 센서 첫 유효 기여 → 잔액 2
-        Instant start = Instant.now().minus(20, ChronoUnit.SECONDS).truncatedTo(ChronoUnit.SECONDS);
-        Measurement m = new Measurement(20, "B8:27:EB:00:00:20", start, start.plusSeconds(2),
-                -60, 21.5, null, 700, null, null, null);
-        CollectionInput in = new CollectionInput(UUID.randomUUID(), user.userId, UUID.randomUUID(), start,
-                20, m, PublicRoute.UPLOADED, 999L);
-        CollectionResult first = ok(db.invoke("commit_collection", p -> p
-                .put("p_input", TeamDbJson.collectionInput(in)).put("p_test", false), TeamDbJson::collectionResult));
-        assertTrue(first.credited);
-        assertEquals(2, first.foodBalance);
+        // 2. 한 일반 센서에서 같은 KST 3시간대(12~15시)에 30개 구간을 인정받는다 → 첫 2 + 5회 보상 6 = 8
+        //    commit_collection 은 수집 시각을 현재와 비교하지 않으므로 아무 때나 실행할 수 있다.
+        LocalDate today = LocalDate.now(ZoneId.of("Asia/Seoul"));
+        Instant base = today.atTime(12, 0).atZone(ZoneId.of("Asia/Seoul")).toInstant()
+                .plusSeconds(60L * new java.util.Random().nextInt(150));
+        CollectionInput firstInput = null;
+        CollectionResult last = null;
+        for (int k = 0; k < 30; k++) {
+            Instant start = base.plusSeconds(10L * k);
+            Measurement m = new Measurement(20, "B8:27:EB:00:00:20", start, start.plusSeconds(2),
+                    -60, 21.5, null, 700, null, null, null);
+            CollectionInput in = new CollectionInput(UUID.randomUUID(), user.userId, UUID.randomUUID(), start,
+                    20, m, PublicRoute.UPLOADED, 1000L + k);
+            if (k == 0) firstInput = in;
+            last = ok(db.invoke("commit_collection", p -> p
+                    .put("p_input", TeamDbJson.collectionInput(in)).put("p_test", false), TeamDbJson::collectionResult));
+            assumeTrue("sensor 20 이 지금 음영지역이라 시연 숫자가 달라짐 → 건너뜀", !last.isShadowBefore);
+            assertTrue("구간 " + k + " 기여 인정", last.credited);
+        }
+        assertEquals(8, last.foodBalance);
 
-        // 3. 같은 수집 재전송 → 그대로 2
+        // 3. 같은 수집 재전송 → 그대로 8
+        final CollectionInput again = firstInput;
         CollectionResult replay = ok(db.invoke("commit_collection", p -> p
-                .put("p_input", TeamDbJson.collectionInput(in)).put("p_test", false), TeamDbJson::collectionResult));
+                .put("p_input", TeamDbJson.collectionInput(again)).put("p_test", false), TeamDbJson::collectionResult));
         assertTrue(replay.replayed);
-        assertEquals(2, replay.foodBalance);
 
-        // 4. 그 수집의 피드백 → 7
-        FeedbackInput fb = new FeedbackInput(UUID.randomUUID(), in.collectionId, user.userId,
+        // 4. 시간대 조회 → 12시대 근거 30건, 제출 가능, 예상 12개
+        FeedbackSlots slots = ok(db.invoke("get_feedback_slots", p -> p
+                .put("p_user_id", user.userId.toString()).put("p_sensor_no", 20), TeamDbJson::feedbackSlots));
+        assertEquals(today, slots.collectionDate);
+        FeedbackSlot noon = slots.slots.get(0);
+        assertEquals(12, noon.slotStartHour);
+        assertEquals(30, noon.evidenceCount);
+        assertTrue(noon.canSubmit);
+        assertEquals(12, noon.previewFood);
+
+        // 5. 피드백 제출 → 12개, 잔액 20, 응답 수 +1
+        FeedbackInput fb = new FeedbackInput(UUID.randomUUID(), user.userId, 20, today, 12,
                 FeltTemp.HOT, FeltHumidity.OK, Collections.singletonList(Issue.NO_SHADE), null);
         FeedbackResult feedback = ok(db.invoke("submit_feedback", p -> p
                 .put("p_input", TeamDbJson.feedbackInput(fb)), TeamDbJson::feedbackResult));
-        assertEquals(7, feedback.foodBalance);
+        assertEquals(30, feedback.evidenceCount);
+        assertEquals(12, feedback.awardedFood);
+        assertEquals(20, feedback.foodBalance);
+        assertEquals(feedback.responseBefore + 1, feedback.responseAfter);
 
-        // 5. 다른 폰에서 같은 닉네임으로 접속 → 7
+        // 6. 같은 피드백 재전송 → 처음 결과, 같은 묶음에 새 UUID → FEEDBACK_EXISTS
+        FeedbackResult fbReplay = ok(db.invoke("submit_feedback", p -> p
+                .put("p_input", TeamDbJson.feedbackInput(fb)), TeamDbJson::feedbackResult));
+        assertTrue(fbReplay.replayed);
+        assertEquals(20, fbReplay.foodBalance);
+        FeedbackInput dup = new FeedbackInput(UUID.randomUUID(), user.userId, 20, today, 12,
+                FeltTemp.OK, FeltHumidity.OK, Collections.singletonList(Issue.NONE), null);
+        TeamDbResult<FeedbackResult> exists = db.invoke("submit_feedback", p -> p
+                .put("p_input", TeamDbJson.feedbackInput(dup)), TeamDbJson::feedbackResult);
+        assertEquals(TeamDbErrorCode.FEEDBACK_EXISTS, exists.error.code);
+
+        // 7. 다른 폰에서 같은 닉네임으로 접속 → 20
         UserState other = ok(db.invoke("login_by_nickname", p -> p.put("p_nickname", nickname), TeamDbJson::userState));
         assertEquals(user.userId, other.userId);
-        assertEquals(7, other.pet.foodBalance);
+        assertEquals(20, other.pet.foodBalance);
 
-        // 6. 먹이 주기, 랭킹, 조회
+        // 8. 먹이 주기, 랭킹, 조회
         FeedResult feed = ok(db.invoke("feed_pet", p -> p.put("p_user_id", user.userId.toString())
                 .put("p_request_id", UUID.randomUUID().toString()), TeamDbJson::feedResult));
-        assertEquals(6, feed.pet.foodBalance);
+        assertEquals(19, feed.pet.foodBalance);
 
         Ranking ranking = ok(db.invoke("get_ranking", p -> p.put("p_user_id", user.userId.toString()), TeamDbJson::ranking));
         assertEquals(nickname, ranking.me.nickname);
@@ -101,11 +137,12 @@ public class SupabaseTeamDbLiveTest {
         ShadowSites shadow = ok(db.invoke("get_shadow_sites", p -> p, TeamDbJson::shadowSites));
         assertEquals(5, shadow.sites.size());
 
-        LocalDate today = LocalDate.now(ZoneId.of("Asia/Seoul"));
-        assertFalse(ok(db.invoke("get_analysis_inputs", p -> p.put("p_as_of_date", today.toString()),
-                TeamDbJson::analysisInputs)).feedbacks.isEmpty());
+        AnalysisInputs inputs = ok(db.invoke("get_analysis_inputs", p -> p.put("p_as_of_date", today.toString()),
+                TeamDbJson::analysisInputs));
+        assertFalse(inputs.feedbacks.isEmpty());
+        assertEquals(34 * 4, inputs.responseCounts.size());
 
-        // 7. 오류 코드
+        // 9. 오류 코드
         TeamDbResult<UserState> missing = db.invoke("login_by_nickname", p -> p.put("p_nickname", "없는_" + nickname),
                 TeamDbJson::userState);
         assertEquals(TeamDbErrorCode.NICKNAME_NOT_FOUND, missing.error.code);

@@ -63,13 +63,14 @@ pub.upload(measurement, deviceId, result -> {                                   
 | `getUserState` | `get_user_state(p_user_id)` | ✅ |
 | `commitCollection` | `commit_collection(p_input, p_test)` — `p_input`은 계약서 §06 요청 JSON 그대로 | ✅ |
 | `getShadowSites` | `get_shadow_sites()` | ✅ |
-| `submitFeedback` | `submit_feedback(p_input)` — `p_input`은 계약서 §09 요청 JSON 그대로 | ✅ |
+| `getFeedbackSlots` | `get_feedback_slots(p_user_id, p_sensor_no)` — 오늘(KST) 3시간대별 근거 수·제출 가능 여부 | ✅ |
+| `submitFeedback` | `submit_feedback(p_input)` — `p_input`은 계약서 §09 요청 JSON 그대로 (센서·날짜·시간대 단위) | ✅ |
 | `feedPet` | `feed_pet(p_user_id, p_request_id)` | ✅ |
 | `drawCostume` | `draw_costume(p_user_id, p_request_id)` | ✅ |
 | `equipCostume` | `equip_costume(p_user_id, p_request_id, p_costume)` — `null`이면 벗기기 | ✅ |
 | `getRanking` | `get_ranking(p_user_id)` | ✅ |
 | `getSiteEnvironment` | `get_site_environment(p_sensor_no)` | ✅ |
-| `getAnalysisInputs` | `get_analysis_inputs(p_as_of_date)` — `"YYYY-MM-DD"` (KST 조회일) | ✅ |
+| `getAnalysisInputs` | `get_analysis_inputs(p_as_of_date)` — `"YYYY-MM-DD"` (KST 조회일). samples·feedbacks·responseCounts(14일 응답 수) | ✅ |
 
 - 응답 JSON의 필드 이름은 계약서와 같다 (`userId`, `foodBalance`, `stage: "EGG"` …).
 - 실패: HTTP 4xx + `{ "message": "<계약서 오류 코드>", "details": "<설명>" }`.
@@ -87,7 +88,8 @@ backend/
 │   ├── 20261125020000_contract_v12_feedback.sql     # 현장 피드백·보상
 │   ├── 20261125030000_contract_v12_pet.sql          # 먹이 주기·장식 뽑기·착용·랭킹
 │   ├── 20261125040000_contract_v12_queries.sql      # 선택 지점 환경값·집계 원자료 조회
-│   └── 20261206000000_contract_v151_draw_cost.sql   # 계약서 v1.5.1: 뽑기 비용 50 + drawCount
+│   ├── 20261206000000_contract_v151_draw_cost.sql   # 계약서 v1.5.1: 뽑기 비용 50 + drawCount
+│   └── 20261206010000_contract_v151_feedback.sql    # 계약서 v1.5.1: 3시간대 피드백·14일 응답 수 SQL
 ├── supabase/dev_reset.sql   # ⚠️ 개발용: 운영 데이터 전체 초기화 (필요할 때만 수동 실행)
 └── tests/
     ├── api.http        # REST Client 테스트 (위에서부터 순서대로 Send Request)

@@ -1,5 +1,5 @@
 ### =====================================================================
-### CET 팀 DB API 테스트 · 계약서 v1.2 (VS Code 확장: REST Client by Huachao Mao)
+### CET 팀 DB API 테스트 · 계약서 v1.5.1-r3 (VS Code 확장: REST Client by Huachao Mao)
 ###
 ### 준비: 같은 폴더의 .env.example 을 .env 로 복사해 URL·키를 채운다.
 ### 사용: 각 요청 위의 "Send Request"를 위에서부터 순서대로 누른다.
@@ -303,13 +303,14 @@ Content-Type: application/json
 
 
 ### ---------------------------------------------------------------------
-### [4단계] 피드백 submit_feedback (§09)
-###   U1 사용자로 이어서 한다. FB0 → FB1 은 10분 안에 진행한다.
+### [4단계] 피드백 get_feedback_slots · submit_feedback (계약서 v1.5.1-r3 §09)
+###   U1 사용자로 이어서 한다. 피드백 단위 = (센서, KST 날짜, 3시간대 9/12/15/18시).
+###   보상 받는 제출은 그 시간대에 기여 인정 수집이 30건 이상 필요하다.
+###   30건 성공 흐름은 SupabaseTeamDbLiveTest(Java)가 확인한다. 여기서는 조회·실패만 본다.
 ### ---------------------------------------------------------------------
 
 ### FB0. 피드백할 새 수집 (지금 시각, 연구실 센서 20번, 기여 인정)
-# 기대: credited true
-# @name fcol
+# 기대: credited true (9~21시 사이에 실행해야 시간대에 들어간다)
 POST {{url}}/rest/v1/rpc/commit_collection
 apikey: {{key}}
 Content-Type: application/json
@@ -323,48 +324,48 @@ Content-Type: application/json
   "publicRoute": "UPLOADED", "publicId": 200 } }
 
 
-### FB1. 피드백 제출
-# 기대: 200, grants [FEEDBACK 5], todayCount 1 (오늘 첫 제출일 때), foodBalance +5, replayed false
-# @name fb1
+### FB1. 오늘 센서 20번의 시간대 목록 (getFeedbackSlots)
+# 기대: collectionDate 오늘, 지금 시간대 하나에 evidenceCount ≥ 1, canSubmit false (30건 미만), previewFood 0
+POST {{url}}/rest/v1/rpc/get_feedback_slots
+apikey: {{key}}
+Content-Type: application/json
+
+{ "p_user_id": "{{userId}}", "p_sensor_no": 20 }
+
+
+### FB2. 근거 30건 미만에서 제출
+# 기대: 403, NOT_ELIGIBLE ("근거가 n/30건입니다")
 POST {{url}}/rest/v1/rpc/submit_feedback
 apikey: {{key}}
 Content-Type: application/json
 
 { "p_input": {
-  "feedbackId": "{{$guid}}", "collectionId": "{{fcol.response.body.$.collectionId}}", "userId": "{{userId}}",
+  "feedbackId": "{{$guid}}", "userId": "{{userId}}", "sensorNo": 20,
+  "collectionDate": "{{$localDatetime 'YYYY-MM-DD'}}", "slotStartHour": 12,
   "feltTemp": "HOT", "feltHumidity": "OK", "issues": ["NO_SHADE"], "memo": "햇빛이 강해요" } }
 
 
-### FB2. FB1 재전송 (같은 feedbackId·내용)
-# 기대: FB1과 같은 결과 + replayed true. 먹이·횟수 그대로
+### FB3. 지난 날짜 (2026-11-25)
+# 기대: 400, FEEDBACK_EXPIRED
 POST {{url}}/rest/v1/rpc/submit_feedback
 apikey: {{key}}
 Content-Type: application/json
 
 { "p_input": {
-  "feedbackId": "{{fb1.request.body.$.p_input.feedbackId}}", "collectionId": "{{fcol.response.body.$.collectionId}}", "userId": "{{userId}}",
-  "feltTemp": "HOT", "feltHumidity": "OK", "issues": ["NO_SHADE"], "memo": "햇빛이 강해요" } }
-
-
-### FB3. 같은 feedbackId 에 다른 내용
-# 기대: 409, ID_CONFLICT
-POST {{url}}/rest/v1/rpc/submit_feedback
-apikey: {{key}}
-Content-Type: application/json
-
-{ "p_input": {
-  "feedbackId": "{{fb1.request.body.$.p_input.feedbackId}}", "collectionId": "{{fcol.response.body.$.collectionId}}", "userId": "{{userId}}",
+  "feedbackId": "{{$guid}}", "userId": "{{userId}}", "sensorNo": 20,
+  "collectionDate": "2026-11-25", "slotStartHour": 12,
   "feltTemp": "OK", "feltHumidity": "OK", "issues": ["NONE"], "memo": null } }
 
 
-### FB4. 같은 수집에 새 피드백
-# 기대: 409, FEEDBACK_EXISTS
+### FB4. 없는 시간대 (10시)
+# 기대: 400, INVALID_INPUT
 POST {{url}}/rest/v1/rpc/submit_feedback
 apikey: {{key}}
 Content-Type: application/json
 
 { "p_input": {
-  "feedbackId": "{{$guid}}", "collectionId": "{{fcol.response.body.$.collectionId}}", "userId": "{{userId}}",
+  "feedbackId": "{{$guid}}", "userId": "{{userId}}", "sensorNo": 20,
+  "collectionDate": "{{$localDatetime 'YYYY-MM-DD'}}", "slotStartHour": 10,
   "feltTemp": "OK", "feltHumidity": "OK", "issues": ["NONE"], "memo": null } }
 
 
@@ -375,7 +376,8 @@ apikey: {{key}}
 Content-Type: application/json
 
 { "p_input": {
-  "feedbackId": "{{$guid}}", "collectionId": "{{fcol.response.body.$.collectionId}}", "userId": "{{userId}}",
+  "feedbackId": "{{$guid}}", "userId": "{{userId}}", "sensorNo": 20,
+  "collectionDate": "{{$localDatetime 'YYYY-MM-DD'}}", "slotStartHour": 12,
   "feltTemp": "OK", "feltHumidity": "OK", "issues": ["NONE", "NO_SHADE"], "memo": null } }
 
 
@@ -386,31 +388,19 @@ apikey: {{key}}
 Content-Type: application/json
 
 { "p_input": {
-  "feedbackId": "{{$guid}}", "collectionId": "{{fcol.response.body.$.collectionId}}", "userId": "{{userId}}",
+  "feedbackId": "{{$guid}}", "userId": "{{userId}}", "sensorNo": 20,
+  "collectionDate": "{{$localDatetime 'YYYY-MM-DD'}}", "slotStartHour": 12,
   "feltTemp": "OK", "feltHumidity": "OK", "issues": ["OTHER"],
   "memo": "12345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901" } }
 
 
-### FB7. 기여가 인정되지 않은 수집 (3단계 C4: 후보가 아닌 센서)
-# 기대: 403, NOT_ELIGIBLE
-POST {{url}}/rest/v1/rpc/submit_feedback
+### FB7. 집계 원자료 (getAnalysisInputs) — responseCounts 136행 (34센서 × 4시간대)
+# 기대: samples·feedbacks·responseCounts 세 배열. 각 responseCounts 행에 responseN·needsFeedback
+POST {{url}}/rest/v1/rpc/get_analysis_inputs
 apikey: {{key}}
 Content-Type: application/json
 
-{ "p_input": {
-  "feedbackId": "{{$guid}}", "collectionId": "{{c4.response.body.$.collectionId}}", "userId": "{{userId}}",
-  "feltTemp": "OK", "feltHumidity": "OK", "issues": ["NONE"], "memo": null } }
-
-
-### FB8. 10분이 지난 수집 (3단계 C1: 고정 시각 2026-11-25 12:00 KST)
-# 기대: 400, FEEDBACK_EXPIRED
-POST {{url}}/rest/v1/rpc/submit_feedback
-apikey: {{key}}
-Content-Type: application/json
-
-{ "p_input": {
-  "feedbackId": "{{$guid}}", "collectionId": "{{c1.response.body.$.collectionId}}", "userId": "{{userId}}",
-  "feltTemp": "OK", "feltHumidity": "OK", "issues": ["NONE"], "memo": null } }
+{ "p_as_of_date": "{{$localDatetime 'YYYY-MM-DD'}}" }
 
 
 ### ---------------------------------------------------------------------
