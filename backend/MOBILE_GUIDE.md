@@ -134,16 +134,13 @@ CollectionUploader uploader = new CollectionUploader(
 // 앱 시작·네트워크 복구 때: 남은 기록 다시 보내기
 uploader.retryPending(listener);
 
-// 구간 하나가 끝났을 때 (측정마다)
-CollectionInput draft = new CollectionInput(
-        UUID.randomUUID(),       // collectionId
-        userId,
-        windowId,                // 구간마다 하나. 같은 구간의 모든 측정에 같은 값
-        windowStartAt,
-        candidateSensorNoOrNull, // ⑤가 고른 개인 기여 후보. 없으면 null (표본만 저장)
-        measurement,             // ⑤가 만든 Measurement (collectedAt 은 구간 안)
-        PublicRoute.UPLOADED, null);   // 경로·공용 id 는 업로더가 정한다 (아무 값이나 OK)
-uploader.submit(draft, deviceId, listener);
+String deviceId = DeviceId.get(context);   // 이 폰의 기기 UUID (처음 한 번 만들고 계속 같은 값)
+WindowDispatcher dispatcher = new WindowDispatcher(uploader);
+
+// 10초 구간 하나가 끝났을 때: ⑤ CollectionWindowSelector 결과를 그대로 넘긴다
+selector.select(windowStartAt, now, measurements, alreadyHandled).ifPresent(sel ->
+        dispatcher.dispatch(userId, windowStartAt, sel, deviceId, listener));
+// → 측정마다 새 collectionId, 같은 windowId·windowStartAt·candidateSensorNo 로 uploader.submit 이 불린다
 ```
 
 ```java
