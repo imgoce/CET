@@ -1,19 +1,22 @@
 package com.opensrc.cet.analysis;
 
-import java.time.Duration;
+import com.opensrc.cet.data.Grant;
+import com.opensrc.cet.pet.PetRewards;
+
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.time.ZonedDateTime;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 
 public final class FeedbackRules {
-    private static final ZoneId KST = ZoneId.of("Asia/Seoul");
-    private static final Duration MAX_DELAY = Duration.ofSeconds(600);
-    private static final int DAILY_LIMIT = 3;
+    static final ZoneId KST = ZoneId.of("Asia/Seoul");
     private static final int MAX_MEMO_CODE_POINTS = 100;
     private static final List<String> TEMPERATURES = Arrays.asList("COLD", "OK", "HOT");
     private static final List<String> HUMIDITIES = Arrays.asList("DRY", "OK", "HUMID");
@@ -23,7 +26,6 @@ public final class FeedbackRules {
     private FeedbackRules() {
     }
 
-    /** Read-only view of the linked collection, backed by the storage adapter. */
     public interface CollectionRecord {
         UUID ownerId();
         boolean credited();
@@ -31,7 +33,12 @@ public final class FeedbackRules {
         Instant collectedAt();
     }
 
-    /** Reads must use the same transaction snapshot as the eventual write. */
+    public interface EvidenceRecord extends CollectionRecord {
+        UUID collectionId();
+        int sensorNo();
+    }
+
+    @Deprecated
     public interface History {
         CollectionRecord findCollection(UUID collectionId);
         boolean feedbackExists(UUID collectionId);
@@ -39,50 +46,94 @@ public final class FeedbackRules {
     }
 
     public enum ErrorCode {
-        INVALID_INPUT, NOT_ELIGIBLE, FEEDBACK_EXPIRED, FEEDBACK_EXISTS, DAILY_LIMIT
+        INVALID_INPUT, NOT_ELIGIBLE, FEEDBACK_EXPIRED, FEEDBACK_EXISTS, @Deprecated DAILY_LIMIT
     }
 
-    /**
-     * Evaluates a new request after the storage adapter has checked UUID replay.
-     * submittedAt is the original DB receipt time.
-     */
+    static int slotStart(int kstHour) {
+        return kstHour >= 9 && kstHour < 21 ? 9 + (kstHour - 9) / 3 * 3 : -1;
+    }
+
+    static boolean validSlot(int hour) {
+        return hour >= 0 && hour == slotStart(hour);
+    }
+
+    public static Set<UUID> evidenceIds(UUID userId, int sensorNo, LocalDate collectionDate,
+            int slotStartHour, Iterable<? extends EvidenceRecord> records) {
+        if (userId == null || !SensorRegistry.isRegistered(sensorNo) || collectionDate == null
+                || !validSlot(slotStartHour)) {
+            throw new IllegalArgumentException("Invalid evidence group");
+        }
+        Set<UUID> ids = new LinkedHashSet<>();
+        for (EvidenceRecord row : records) {
+            if (row.sensorNo() != sensorNo || row.collectionId() == null || !ownedCredit(row, userId)) {
+                continue;
+            }
+            ZonedDateTime local = row.collectedAt().atZone(KST);
+            if (collectionDate.equals(local.toLocalDate()) && slotStartHour == slotStart(local.getHour())) {
+                ids.add(row.collectionId());
+            }
+        }
+        return Collections.unmodifiableSet(ids);
+    }
+
+    public static Decision evaluateSlot(int sensorNo, LocalDate collectionDate, int slotStartHour,
+            int evidenceCount, boolean alreadySubmitted, int dailyFeedbackFoodGranted, Instant submittedAt) {
+        if (!SensorRegistry.isRegistered(sensorNo) || collectionDate == null || !validSlot(slotStartHour)
+                || submittedAt == null || evidenceCount < 0 || dailyFeedbackFoodGranted < 0
+                || dailyFeedbackFoodGranted > PetRewards.DAILY_FEEDBACK_FOOD_LIMIT) {
+            return reject(ErrorCode.INVALID_INPUT);
+        }
+        if (!collectionDate.equals(submittedAt.atZone(KST).toLocalDate())) {
+            return reject(ErrorCode.FEEDBACK_EXPIRED);
+        }
+        if (alreadySubmitted) {
+            return reject(ErrorCode.FEEDBACK_EXISTS);
+        }
+        if (evidenceCount < PetRewards.MIN_FEEDBACK_EVIDENCE) {
+            return reject(ErrorCode.NOT_ELIGIBLE);
+        }
+        return new Decision(null, null, PetRewards.forFeedback(evidenceCount, dailyFeedbackFoodGranted));
+    }
+
+    public static Decision evaluate(UUID feedbackId, UUID userId, int sensorNo, LocalDate collectionDate,
+            int slotStartHour, int evidenceCount, boolean alreadySubmitted, int dailyFeedbackFoodGranted,
+            String feltTemp, String feltHumidity, List<String> issues, String memo, Instant submittedAt) {
+        if (feedbackId == null || userId == null || !validForm(feltTemp, feltHumidity, issues, memo)) {
+            return reject(ErrorCode.INVALID_INPUT);
+        }
+        Decision slot = evaluateSlot(sensorNo, collectionDate, slotStartHour, evidenceCount,
+                alreadySubmitted, dailyFeedbackFoodGranted, submittedAt);
+        if (!slot.accepted()) return slot;
+        String normalized = memo != null && memo.codePoints().allMatch(
+                cp -> Character.isWhitespace(cp) || Character.isSpaceChar(cp) || cp == 0x85) ? null : memo;
+        return new Decision(null, normalized, slot.grants);
+    }
+
+    @Deprecated
     public static Decision evaluate(UUID feedbackId, UUID collectionId, UUID userId,
             String feltTemp, String feltHumidity, List<String> issues, String memo,
             Instant submittedAt, History history) {
         if (feedbackId == null || collectionId == null || userId == null || submittedAt == null
-                || !validAnswers(feltTemp, feltHumidity, issues)
-                || (memo != null && memo.codePointCount(0, memo.length()) > MAX_MEMO_CODE_POINTS)) {
-            return new Decision(ErrorCode.INVALID_INPUT, null);
+                || !validForm(feltTemp, feltHumidity, issues, memo)) {
+            return reject(ErrorCode.INVALID_INPUT);
         }
+        CollectionRecord record = history.findCollection(collectionId);
+        if (!ownedCredit(record, userId)) return reject(ErrorCode.NOT_ELIGIBLE);
+        if (!record.collectedAt().atZone(KST).toLocalDate().equals(submittedAt.atZone(KST).toLocalDate())) {
+            return reject(ErrorCode.FEEDBACK_EXPIRED);
+        }
+        // 단일 수집 기록으로는 근거 부족
+        return reject(history.feedbackExists(collectionId) ? ErrorCode.FEEDBACK_EXISTS : ErrorCode.NOT_ELIGIBLE);
+    }
 
-        CollectionRecord collection = history.findCollection(collectionId);
-        if (collection == null || !userId.equals(collection.ownerId())
-                || !collection.credited() || !collection.production()) {
-            return new Decision(ErrorCode.NOT_ELIGIBLE, null);
-        }
+    private static boolean ownedCredit(CollectionRecord row, UUID userId) {
+        return row != null && userId.equals(row.ownerId()) && row.credited() && row.production()
+                && row.collectedAt() != null;
+    }
 
-        Instant collectedAt = collection.collectedAt();
-        if (collectedAt == null) {
-            return new Decision(ErrorCode.NOT_ELIGIBLE, null);
-        }
-        Duration elapsed = Duration.between(collectedAt, submittedAt);
-        if (elapsed.isNegative() || elapsed.compareTo(MAX_DELAY) > 0) {
-            return new Decision(ErrorCode.FEEDBACK_EXPIRED, null);
-        }
-        if (history.feedbackExists(collectionId)) {
-            return new Decision(ErrorCode.FEEDBACK_EXISTS, null);
-        }
-        LocalDate submissionDate = submittedAt.atZone(KST).toLocalDate();
-        if (history.acceptedFeedbackCount(userId, submissionDate) >= DAILY_LIMIT) {
-            return new Decision(ErrorCode.DAILY_LIMIT, null);
-        }
-
-        String normalizedMemo = memo;
-        if (memo != null && memo.codePoints().allMatch(
-                cp -> Character.isWhitespace(cp) || Character.isSpaceChar(cp) || cp == 0x85)) {
-            normalizedMemo = null;
-        }
-        return new Decision(null, normalizedMemo);
+    private static boolean validForm(String temp, String humidity, List<String> issues, String memo) {
+        return validAnswers(temp, humidity, issues)
+                && (memo == null || memo.codePointCount(0, memo.length()) <= MAX_MEMO_CODE_POINTS);
     }
 
     static int issueOrder(String issue) {
@@ -103,17 +154,27 @@ public final class FeedbackRules {
         return !seen.contains("NONE") || seen.size() == 1;
     }
 
+    private static Decision reject(ErrorCode error) {
+        return new Decision(error, null, Collections.emptyList());
+    }
+
     public static final class Decision {
         public final ErrorCode errorCode;
         public final String normalizedMemo;
+        public final List<Grant> grants;
 
-        private Decision(ErrorCode errorCode, String normalizedMemo) {
+        private Decision(ErrorCode errorCode, String normalizedMemo, List<Grant> grants) {
             this.errorCode = errorCode;
             this.normalizedMemo = normalizedMemo;
+            this.grants = grants;
         }
 
         public boolean accepted() {
             return errorCode == null;
+        }
+
+        public int awardedFood() {
+            return grants.isEmpty() ? 0 : grants.get(0).food;
         }
     }
 }
