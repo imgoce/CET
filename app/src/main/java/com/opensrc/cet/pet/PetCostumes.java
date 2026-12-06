@@ -14,7 +14,7 @@ public final class PetCostumes {
 
     public static long nextDrawCost(long drawCount) {
         if (drawCount < 0) throw new IllegalArgumentException("drawCount");
-        return Math.addExact(24L, drawCount);
+        return Math.addExact(50L, drawCount);
     }
 
     public static PetActionError drawError(long level, long foodBalance, long drawCount,
