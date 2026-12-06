@@ -1,5 +1,8 @@
 package com.opensrc.cet.pet;
 
+import com.opensrc.cet.analysis.SiteEnvironmentRules;
+import com.opensrc.cet.data.Measurement;
+
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
@@ -16,9 +19,24 @@ public final class PetEnvironment {
         this.background = background;
     }
 
+    public static Measurement latestObservation(Measurement previous, Measurement received) {
+        if (received == null || (previous != null && !received.collectedAt.isAfter(previous.collectedAt))) {
+            return previous;
+        }
+        return received;
+    }
+
+    public static PetEnvironment fromObservation(Measurement reading) {
+        if (reading == null) return new PetEnvironment(Action.DEFAULT, Background.DEFAULT);
+        SiteEnvironmentRules rules = new SiteEnvironmentRules(reading.sensorNo);
+        rules.include(reading.sensorNo, reading.temperatureC, reading.measuredAt,
+                reading.humidityRh, reading.measuredAt, reading.eco2Ppm, reading.measuredAt);
+        return resolve(rules.temperatureState().name(), rules.humidityState().name());
+    }
+
     public List<Action> actionsForReading(boolean coughEnabled, Integer validEco2Ppm) {
         // 첫 행동은 한 번 재생한 뒤 마지막 온도 행동을 유지
-        if (coughEnabled && validEco2Ppm != null && validEco2Ppm >= 1000) {
+        if (coughEnabled && validEco2Ppm != null && validEco2Ppm >= 1000 && validEco2Ppm <= 5000) {
             return Collections.unmodifiableList(Arrays.asList(Action.COUGH, action));
         }
         return Collections.singletonList(action);
