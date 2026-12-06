@@ -72,7 +72,7 @@ final class TeamDbJson {
                 .put("userId", in.userId.toString())
                 .put("windowId", in.windowId.toString())
                 .put("windowStartAt", in.windowStartAt.toString())
-                .put("candidateSensorNo", in.candidateSensorNo)
+                .put("candidateSensorNo", in.candidateSensorNo == null ? JSONObject.NULL : in.candidateSensorNo)
                 .put("measurement", measurement)
                 .put("publicRoute", in.publicRoute.name())
                 .put("publicId", nullable(in.publicId));

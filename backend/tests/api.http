@@ -293,6 +293,21 @@ Content-Type: application/json
   "publicRoute": "UPLOADED", "publicId": 129 } }
 
 
+### C10b. 개인 기여 후보 없음 (candidateSensorNo null, v1.5.1 §06)
+# 기대: 200, credited false, grants [] — 환경 표본은 저장된다
+POST {{url}}/rest/v1/rpc/commit_collection
+apikey: {{key}}
+Content-Type: application/json
+
+{ "p_input": {
+  "collectionId": "{{$guid}}", "userId": "{{userId}}", "windowId": "{{$guid}}",
+  "windowStartAt": "2026-11-25T03:05:00Z", "candidateSensorNo": null,
+  "measurement": { "sensorNo": 20, "sensorMac": "B8:27:EB:00:00:20",
+    "measuredAt": "2026-11-25T03:05:00Z", "collectedAt": "2026-11-25T03:05:02Z", "rssiDbm": -60,
+    "temperatureC": 21.0, "humidityRh": null, "co2Ppm": 650, "eco2Ppm": null, "aqi": null, "tvocPpb": null },
+  "publicRoute": "UPLOADED", "publicId": 301 } }
+
+
 ### C11. 음영지역 조회 (getShadowSites)
 # 기대: sites 5곳 (측정 수 오름차순·번호순), updatedAt = 마지막 측정 저장 시각
 POST {{url}}/rest/v1/rpc/get_shadow_sites

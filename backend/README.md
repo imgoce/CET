@@ -94,7 +94,8 @@ backend/
 │   ├── 20261206000000_contract_v151_draw_cost.sql   # 계약서 v1.5.1: 뽑기 비용 50 + drawCount
 │   ├── 20261206010000_contract_v151_feedback.sql    # 계약서 v1.5.1: 3시간대 피드백·14일 응답 수 SQL
 │   ├── 20261206020000_contract_v151_quests.sql      # 계약서 v1.5.1: 현장 의뢰 목록·안내 확보
-│   └── 20261206030000_contract_v151_board.sql       # 계약서 v1.5.1: 환경 개선 게시판
+│   ├── 20261206030000_contract_v151_board.sql       # 계약서 v1.5.1: 환경 개선 게시판
+│   └── 20261206040000_contract_v151_collection.sql  # 계약서 v1.5.1: 후보 없음(null) 허용·테스트 모드 publicId 생략
 ├── supabase/dev_reset.sql   # ⚠️ 개발용: 운영 데이터 전체 초기화 (필요할 때만 수동 실행)
 └── tests/
     ├── api.http        # REST Client 테스트 (위에서부터 순서대로 Send Request)
