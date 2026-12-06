@@ -11,7 +11,7 @@ import android.view.*;
 import android.widget.*;
 import com.opensrc.cet.data.*;
 import com.opensrc.cet.map.SensorMapRepository;
-import com.opensrc.cet.results.SiteResultsActivity;
+
 import org.maplibre.android.geometry.LatLng;
 import java.time.*;
 import java.time.format.DateTimeFormatter;
@@ -31,7 +31,7 @@ public final class MainActivity extends FieldPages
             lastFix = null;
             displayFix();
           }
-          if ("scan".equals(screen)
+          if (preview() && "scan".equals(screen)
               && (previousTick != scan.tick
                   || !android.text.TextUtils.equals(transfer.getText(), transferLabel()))) {
             updateScan();
@@ -51,6 +51,9 @@ public final class MainActivity extends FieldPages
   private boolean expanded, foreground;
   private PopupWindow menuPopup;
   private Location lastFix;
+  private int promptSensor;
+  private LinearLayout mapNotice;
+  private TextView readingFallback;
   private String pending = "home";
   private LocationManager locations;
   static final DateTimeFormatter CLOCK =
@@ -67,7 +70,8 @@ public final class MainActivity extends FieldPages
   @Override
   public void onCreate(Bundle state) {
     super.onCreate(state);
-    store = new FieldStore(this);
+    store = new FieldStore(this, getIntent().getBooleanExtra("uiReview", false));
+    scan.onReading = m -> store.received(m, "센서 " + m.sensorNo);
     store.setOnChange(this::onStoreChanged);
     locations = (LocationManager) getSystemService(LOCATION_SERVICE);
     screen = store.id == null ? "login" : "home";
@@ -82,6 +86,11 @@ public final class MainActivity extends FieldPages
       screen = "loading";
     }
     if (state != null) {
+      boardSensor = state.getInt("boardSensor", 7);
+      boardHour = state.getInt("boardHour", 12);
+      formSensor = state.getInt("formSensor");
+      formHour = state.getInt("formHour");
+      promptSensor = state.getInt("prompt");
       mapState = state.getBundle("mapState");
       following = state.getBoolean("following", true);
     }
@@ -94,6 +103,11 @@ public final class MainActivity extends FieldPages
     out.putBundle("mapState", map == null ? mapState : map.save());
     out.putBoolean("following", following);
     out.putString("page", screen);
+    out.putInt("boardSensor", boardSensor);
+    out.putInt("boardHour", boardHour);
+    out.putInt("formSensor", formSensor);
+    out.putInt("formHour", formHour);
+    out.putInt("prompt", promptSensor);
     out.putStringArrayList("history", new ArrayList<>(history));
   }
 
@@ -103,10 +117,12 @@ public final class MainActivity extends FieldPages
     foreground = true;
     handler.post(pulse);
     // SM-1: 공용 API 1 즉시 요청 + 5분마다, 음영 목록 30초마다
-    store.sensorMap().addListener(this);
-    store.sensorMap().start();
-    store.loadEnvironment();
-    if (store.loaded()) store.refreshUser(error -> { if (error == null) onStoreChanged(); });
+    if (!preview() && store.id != null) {
+      store.sensorMap().addListener(this);
+      store.sensorMap().start();
+      store.loadEnvironment();
+      if (store.loaded()) store.refreshUser(error -> { if (error == null) onStoreChanged(); });
+    }
     if (map != null) map.start();
     listenGps();
   }
@@ -115,8 +131,10 @@ public final class MainActivity extends FieldPages
   protected void onStop() {
     foreground = false;
     handler.removeCallbacks(pulse);
-    store.sensorMap().stop();
-    store.sensorMap().removeListener(this);
+    if (!preview()) {
+      store.sensorMap().stop();
+      store.sensorMap().removeListener(this);
+    }
     stopScan();
     stopGps();
     if (map != null) map.stop();
@@ -151,6 +169,7 @@ public final class MainActivity extends FieldPages
     }
     mapHost = null;
     locationTag = null;
+    readingFallback = null;
   }
 
   @Override protected void onDestroy() {
@@ -171,7 +190,10 @@ public final class MainActivity extends FieldPages
 
   @Override
   public void onSensorMapChanged() {
-    if (map != null) map.setStations(store.markers());
+    if (map != null) {
+      map.setStations(store.markers());
+      drawSheet();
+    }
   }
 
   private void loading() {
@@ -191,6 +213,7 @@ public final class MainActivity extends FieldPages
           add(body, txt(error, 17, ink, true));
           gap(body, 10);
           add(body, button("다시 시도", true, this::render));
+          add(body, button("로그인 없이 UI 테스트", false, this::enterReview));
           gap(body, 8);
           add(body, button("다른 닉네임으로 접속", false, () -> {
             store.logout();
@@ -205,9 +228,18 @@ public final class MainActivity extends FieldPages
   void go(String next) {
     if (next.equals(screen)) return;
     if ("rank".equals(next)) store.forgetRanking();
+    if ("home".equals(screen)) promptSensor = 0;
     history.push(screen);
     screen = next;
     expanded = false;
+    render();
+  }
+
+  @Override
+  void openBoard() {
+    history.clear();
+    history.push("home");
+    screen = "board";
     render();
   }
 
@@ -255,6 +287,9 @@ public final class MainActivity extends FieldPages
       case "draw":
         drawPage();
         break;
+      case "board":
+        board();
+        break;
       case "feedback":
         feedback();
         break;
@@ -285,27 +320,31 @@ public final class MainActivity extends FieldPages
       gap(top, 10);
     }
     weighted(top, txt(title, 20, ink, true));
-    // 실제 BLE 수집 코드가 들어오기 전까지 수집·피드백은 기기 안의 모의 기록이다
-    if ("scan".equals(screen) || "feedback".equals(screen)) smallTag(top, "모의 시연");
+    if (preview()) smallTag(top, "테스트 모드");
   }
 
   private void home() {
     setContentView(R.layout.home);
     mapHost = findViewById(R.id.map);
+    mapNotice = findViewById(R.id.map_notice);
+    if (!preview() && foreground) {
+      store.sensorMap().addListener(this);
+      store.sensorMap().start();
+    }
     menu = findViewById(R.id.menu);
     legend = findViewById(R.id.legend);
     sheet = findViewById(R.id.sheet);
     UserState user = store.state();
     LinearLayout head = findViewById(R.id.home_header), title = column();
     weighted(head, title);
-    eyebrow(title, "C.E.T.   /   충북대학교");
+    eyebrow(title, preview() ? "테스트 모드 · 12:50 예시 위치" : "C.E.T.   /   충북대학교");
     gap(title, 2);
     add(title, txt("개신캠퍼스 탐사", 23, ink, true));
     TextView petButton = button("내 펫  Lv." + user.pet.level + "  ›", false, () -> go("pet"));
     head.addView(petButton);
     LinearLayout zoom = findViewById(R.id.zoom);
     map = new CampusMap(mapHost, mapState, following, user.pet, store.markers(), store.selected(),
-        store.petEnvironment(), this::selectSensor, () -> {
+        store.petEnvironment(), this::selectSensor, this::toggleBubble, () -> {
           following = false;
           updateLocationTag();
         });
@@ -321,10 +360,29 @@ public final class MainActivity extends FieldPages
       zoom.addView(z, dp(48), dp(48));
     }
     listenGps();
-    if (gps() && !permitted() && !flag("askedLocation", false)) {
+    if (!preview() && gps() && !permitted() && !flag("askedLocation", false)) {
       mapHost.post(() -> { if (map != null && !isFinishing()) setGps(true); });
     }
+    if (preview()) {
+      map.setPosition(reviewPosition());
+      LatLng here = reviewPosition();
+      int near = store.review.nearestQuest(here.getLatitude(), here.getLongitude());
+      if (promptSensor != near) promptSensor = 0;
+      if (near != 0 && !store.review.prefs.getBoolean("prompt." + near, false)) {
+        promptSensor = near;
+        store.review.prefs.edit().putBoolean("prompt." + near, true).apply();
+      }
+    }
     buildMenu();
+    drawSheet();
+  }
+
+  private LatLng reviewPosition() {
+    return new LatLng(ReviewField.LAT, ReviewField.LON + store.device.getInt("reviewOffset", 0) * .00047);
+  }
+
+  private void toggleBubble() {
+    store.device.edit().putBoolean("bubble", !flag("bubble", true)).apply();
     drawSheet();
   }
 
@@ -351,9 +409,9 @@ public final class MainActivity extends FieldPages
       menuPopup.dismiss();
       return;
     }
-    String[] names = {"스킨 도감", "뽑기", "피드백", "환경 개선 결과", "설정"},
-        pages = {"catalog", "draw", "feedback", "results", "settings"};
-    int[] icons = {R.drawable.book, R.drawable.star, R.drawable.chat, R.drawable.book, R.drawable.sliders};
+    String[] names = {"스킨 도감", "뽑기", "피드백", "설정"},
+        pages = {"catalog", "draw", "board", "settings"};
+    int[] icons = {R.drawable.book, R.drawable.star, R.drawable.chat, R.drawable.sliders};
     LinearLayout panel = column();
     pad(panel, 5, 5);
     for (int i = 0; i < names.length; i++) {
@@ -364,9 +422,7 @@ public final class MainActivity extends FieldPages
               false,
               () -> {
                 menuPopup.dismiss();
-                // ② 이승찬: 지점·시간대별 환경 개선 결과 (AG-4~6)
-                if ("results".equals(dest)) startActivity(SiteResultsActivity.createIntent(this, null));
-                else go(dest);
+                go(dest);
               });
       item.setBackground(shape(WHITE, 12, false));
       Drawable icon = getDrawable(icons[i]);
@@ -396,21 +452,34 @@ public final class MainActivity extends FieldPages
     locationTag.setBackground(shape(paper, 16, true));
     legend.addView(locationTag, -2, -2);
     updateLocationTag();
-    if (store.device.getBoolean("bubble", true)) {
-      gap(legend, 5);
-      smallTag(
-          legend,
-          e.sensorNo == 0
-              ? "센서 핀을 눌러 보세요"
-              : e.siteName
-                  + "\n온도  "
-                  + value(e.temperatureC, "°C")
-                  + "  ·  "
-                  + time(e.tempMeasuredAt)
-                  + "\n습도  "
-                  + value(e.humidityRh, "%")
-                  + "  ·  "
-                  + time(e.humidityMeasuredAt));
+    SiteEnvironment rx = store.lastReceived();
+    String reading = rx.sensorNo == 0 ? "아직 수신한 기록이 없어요"
+        : rx.siteName + " · " + time(rx.tempMeasuredAt) + " 수신";
+    readingFallback = null;
+    if (!preview() && flag("bubble", true)) {
+      readingFallback = smallTag(legend, reading);
+      readingFallback.setVisibility(lastFix == null ? View.VISIBLE : View.GONE);
+    }
+    if (map != null) map.bubble(flag("bubble", true) ? reading : null,
+        value(rx.temperatureC, "°C") + "  /  " + value(rx.humidityRh, "%"));
+    mapNotice.removeAllViews();
+    if (preview()) {
+      Set<Integer> quests = new HashSet<>();
+      for (int n : ReviewField.SENSORS) if (store.review.quest(n)) quests.add(n);
+      if (map != null) map.quests(quests);
+      if (quests.contains(promptSensor)) {
+        add(mapNotice, button("우왕이 의뢰 · 센서 " + promptSensor + " 의견 "
+            + store.review.posts(promptSensor, 12).size() + "건  ›", false, () -> {
+              promptSensor = 0;
+              openForm();
+            }));
+      }
+    } else {
+      com.opensrc.cet.map.SensorMapModel.Banner banner = store.sensorMap().banner();
+      if (!banner.text.isEmpty()) {
+        copy(mapNotice, banner.text);
+        if (banner.showRetry) add(mapNotice, button("지도 다시 시도", false, store.sensorMap()::refreshMarkers));
+      }
     }
     sheet.removeAllViews();
     LinearLayout line = row();
@@ -421,6 +490,20 @@ public final class MainActivity extends FieldPages
     gap(title, 2);
     add(title, txt(e.siteName, 22, ink, true));
     line.addView(button("지점 선택  ⌄", false, this::chooseSite));
+    if (preview() && e.sensorNo != 0 && store.review.quest(e.sensorNo)) {
+      add(sheet, button("이 지점의 의뢰 · " + ReviewField.slot(12) + " 의견 작성", false, this::openForm));
+    }
+    if (!preview() && e.sensorNo != 0) {
+      MapMarker marker = store.sensorMap().marker(e.sensorNo);
+      if (marker != null) {
+        add(sheet, button("센서 상세 · " + com.opensrc.cet.map.SensorDetailText.shadow(marker), false,
+            () -> new AlertDialog.Builder(this).setTitle(com.opensrc.cet.map.SensorDetailText.title(marker))
+                .setMessage(com.opensrc.cet.map.SensorDetailText.contentDescription(marker, Instant.now())
+                    + "\n설치 좌표 " + com.opensrc.cet.map.SensorDetailText.location(marker)
+                    + "\n최근 측정 " + com.opensrc.cet.map.SensorDetailText.measuredAt(marker))
+                .setPositiveButton("닫기", null).show()));
+      }
+    }
     gap(sheet, 6);
     LinearLayout metrics = row();
     add(sheet, metrics);
@@ -480,6 +563,7 @@ public final class MainActivity extends FieldPages
   }
 
   private String positionLabel() {
+    if (preview()) return "테스트 위치 · ! 현장 의뢰";
     if (map == null) return "캠퍼스 지도";
     if (!gps()) return "위치 표시 꺼짐";
     if (!permitted()) return "위치 권한 필요";
@@ -501,6 +585,8 @@ public final class MainActivity extends FieldPages
   }
 
   private void displayFix() {
+    if (preview()) return;
+    if (readingFallback != null) readingFallback.setVisibility(lastFix == null ? View.VISIBLE : View.GONE);
     if (map != null) map.setPosition(lastFix == null ? null : new LatLng(lastFix.getLatitude(), lastFix.getLongitude()));
     updateLocationTag();
   }
@@ -508,6 +594,7 @@ public final class MainActivity extends FieldPages
   private void recenter() {
     following = true;
     if (map != null) map.follow();
+    if (preview()) return;
     if (!gps() || !permitted()) { setGps(true); return; }
     if (!servicesOn()) { startActivity(new Intent(android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS)); return; }
     listenGps();
@@ -551,7 +638,7 @@ public final class MainActivity extends FieldPages
   }
 
   private void listenGps() {
-    if (!foreground || !gps() || !permitted() || map == null || listening) return;
+    if (preview() || !foreground || !gps() || !permitted() || map == null || listening) return;
     for (String p : new String[]{LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER}) {
       if (LocationManager.GPS_PROVIDER.equals(p) &&
           checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) continue;
@@ -604,11 +691,17 @@ public final class MainActivity extends FieldPages
 
   private void scanPage() {
     page("센서 수집");
+    if (!preview()) {
+      heading(body, "실제 BLE 수집 연동 대기");
+      copy(body, "아직 실제 센서 스캔을 시작할 수 없어요.");
+      add(body, button("테스트 모드 열기", false, this::enterReview));
+      return;
+    }
     eyebrow(body, "BLE   /   모의 신호");
     gap(body, 6);
     add(body, txt("주변 센서 탐색", 29, ink, true));
     gap(body, 8);
-    copy(body, "10초마다 한 구간을 마치고 신호가 가장 강한 유효 센서를 후보로 표시해요.");
+    copy(body, "10초 구간이 끝나면 예시 위치에서 가까운 수신 센서를 우왕이에 반영해요.");
     gap(body, 12);
     LinearLayout c = card(body);
     scanTitle = txt("", 18, ink, true);
@@ -625,7 +718,7 @@ public final class MainActivity extends FieldPages
             true,
             () -> {
               if (scan.active) scan.stop();
-              else scan.start(flag("silent", false));
+              else scan.start(flag("silent", false), store.device.getInt("reviewOffset", 0) == 0 ? 7 : 15);
               scanPage();
             });
     if (!bt || !permission) inactive(start);
@@ -665,7 +758,7 @@ public final class MainActivity extends FieldPages
     StringBuilder s = new StringBuilder();
     for (Measurement m : scan.visible) {
       if (s.length() > 0) s.append("\n\n");
-      s.append(m.sensorNo == 7 ? "opensrc1" : "opensrc3")
+      s.append(m.sensorNo == 7 ? "opensrc1" : "opensrc2")
           .append("  ·  센서 ")
           .append(m.sensorNo)
           .append("     ")
@@ -734,35 +827,42 @@ public final class MainActivity extends FieldPages
     heading(body, "지도");
     LinearLayout c = card(body);
     add(c, button("오프라인 지도 정보", false, () -> CampusMap.showCredits(this)));
-    toggle(c, "선택 지점 말풍선", "bubble", true, false);
-    Switch gp = new Switch(this);
-    gp.setText("기기 위치로 펫 이동");
-    gp.setChecked(gps() && permitted());
-    gp.setMinHeight(dp(50));
-    add(c, gp);
-    gp.setOnCheckedChangeListener((v, on) -> setGps(on));
-    copy(c, "지도 화면을 보는 동안 기기 위치를 받아 우왕이를 표시해요.");
-    heading(body, "수집 상황 시뮬레이션");
-    LinearLayout f = card(body);
-    toggle(f, "블루투스 켜짐", "bt", true, true);
-    toggle(f, "스캔 권한 허용", "blePerm", true, true);
-    toggle(f, "유효 신호 없음", "silent", false, true);
-    copy(f, "모의 수신 상태를 바꾸면 진행 중인 수집이 중지돼요.");
-    heading(body, "피드백 입력 테스트");
-    LinearLayout fb = card(body);
-    copy(
-        fb,
-        "센서 " + (store.selected() == 0 ? 7 : store.selected()) + "의 승인 수집 예시를 만들면 10분간 입력할 수 있어요.");
-    gap(fb, 7);
-    add(
-        fb,
-        button(
-            "승인 수집 예시 만들기",
-            false,
-            () -> {
-              store.makeReceipt();
-              go("feedback");
-            }));
+    toggle(c, "우왕이 수신 말풍선", "bubble", true, false);
+    if (!preview()) {
+      Switch gp = new Switch(this);
+      gp.setText("기기 위치로 펫 이동");
+      gp.setChecked(gps() && permitted());
+      gp.setMinHeight(dp(50));
+      add(c, gp);
+      gp.setOnCheckedChangeListener((v, on) -> setGps(on));
+      copy(c, "지도 화면을 보는 동안 기기 위치를 받아 우왕이를 표시해요.");
+      add(c, button("테스트 모드 열기", false, this::enterReview));
+    } else {
+      add(c, button("테스트 위치 변경", false, () -> new AlertDialog.Builder(this)
+          .setItems(new String[]{"중앙 · 7번 근처", "15번 바로 옆", "두 의뢰에서 50m 밖"},
+              (dialog, index) -> {
+                stopScan();
+                store.device.edit().putInt("reviewOffset", index == 2 ? 5 : index).apply();
+                promptSensor = 0;
+                openHome();
+              }).show()));
+      heading(body, "수집 상황 시뮬레이션");
+      LinearLayout f = card(body);
+      toggle(f, "블루투스 켜짐", "bt", true, true);
+      toggle(f, "스캔 권한 허용", "blePerm", true, true);
+      toggle(f, "유효 신호 없음", "silent", false, true);
+      copy(f, "모의 수신 상태를 바꾸면 진행 중인 수집이 중지돼요.");
+      add(f, button("테스트 기록 초기화", false, () -> new AlertDialog.Builder(this)
+          .setMessage("이 기기의 테스트 글, 지급 내역, 수신 예시를 지울까요?")
+          .setNegativeButton("취소", null).setPositiveButton("초기화", (dialog, item) -> {
+            stopScan(); scan.reset(); store.review.prefs.edit().clear().apply();
+            promptSensor = 0;
+            store.device.edit().putInt("reviewOffset", 0).apply();
+            openHome();
+          }).show()));
+      add(body, button("테스트 모드 종료", true, this::finish));
+      return;
+    }
     heading(body, "계정");
     LinearLayout ac = card(body);
     add(ac, txt(store.state().nickname + "   ·   팀 DB에 저장", 16, ink, true));

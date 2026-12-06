@@ -18,7 +18,7 @@ final class FieldScene extends View {
     level = l;
     costume = skin;
     this.env = env;
-    setContentDescription("우왕이와 선택 지점의 환경");
+    setContentDescription("우왕이와 마지막 수신 환경");
   }
 
   protected void onDraw(Canvas c) {
