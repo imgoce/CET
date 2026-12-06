@@ -19,9 +19,10 @@ public final class CollectionRules {
     }
 
     public static Decision evaluate(int sensorNo, Instant measuredAt, Instant collectedAt,
-            UUID windowId, Instant windowStartAt, int candidateSensorNo, History history,
+            UUID windowId, Instant windowStartAt, Integer candidateSensorNo, History history,
             ShadowSiteSelector before, int normalRemainder, int shadowRemainder) {
-        if (!SensorRegistry.isRegistered(sensorNo) || !SensorRegistry.isRegistered(candidateSensorNo)
+        if (!SensorRegistry.isRegistered(sensorNo)
+                || (candidateSensorNo != null && !SensorRegistry.isRegistered(candidateSensorNo))
                 || windowId == null || measuredAt == null || collectedAt == null || windowStartAt == null
                 || collectedAt.isBefore(windowStartAt)
                 || !collectedAt.isBefore(windowStartAt.plusSeconds(CollectionWindowSelector.WINDOW_SECONDS))
@@ -30,7 +31,8 @@ public final class CollectionRules {
         }
         boolean added = !history.measurementExists(sensorNo, measuredAt);
         boolean shadow = before.shadowSites().contains(sensorNo);
-        boolean credited = sensorNo == candidateSensorNo && !history.creditedWindow(windowId)
+        boolean credited = candidateSensorNo != null && sensorNo == candidateSensorNo
+                && !history.creditedWindow(windowId)
                 && !history.creditedMeasurement(sensorNo, measuredAt)
                 && !overlaps(windowStartAt, history.nearbyCreditedWindowStarts(windowStartAt));
         if (credited) {
