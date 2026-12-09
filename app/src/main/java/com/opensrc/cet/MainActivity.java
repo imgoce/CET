@@ -21,6 +21,8 @@ public final class MainActivity extends FieldPages
     implements LocationListener, SensorMapRepository.Listener {
   private final Deque<String> history = new ArrayDeque<>();
   private final PreviewScan scan = new PreviewScan();
+  /** 실제 BLE 수집 (테스트 모드가 아닐 때) */
+  private BleScan ble;
   private final Handler handler = new Handler(Looper.getMainLooper());
   private final Runnable pulse =
       new Runnable() {
@@ -30,6 +32,9 @@ public final class MainActivity extends FieldPages
           if (lastFix != null && !CampusLocation.fresh(lastFix)) {
             lastFix = null;
             displayFix();
+          }
+          if (!preview() && "scan".equals(screen) && ble != null && ble.active && scanBar != null) {
+            updateRealScan();
           }
           if (preview() && "scan".equals(screen)
               && (previousTick != scan.tick
@@ -72,6 +77,7 @@ public final class MainActivity extends FieldPages
     super.onCreate(state);
     store = new FieldStore(this, getIntent().getBooleanExtra("uiReview", false));
     scan.onReading = m -> store.received(m, "센서 " + m.sensorNo);
+    if (!preview()) ble = new BleScan(this, bleHost());
     store.setOnChange(this::onStoreChanged);
     locations = (LocationManager) getSystemService(LOCATION_SERVICE);
     screen = store.id == null ? "login" : "home";
@@ -121,6 +127,7 @@ public final class MainActivity extends FieldPages
       store.sensorMap().addListener(this);
       store.sensorMap().start();
       store.loadEnvironment();
+      ble.retryPending();
       if (store.loaded()) store.refreshUser(error -> { if (error == null) onStoreChanged(); });
     }
     if (map != null) map.start();
@@ -511,7 +518,7 @@ public final class MainActivity extends FieldPages
     gap(metrics, 7);
     metric(metrics, "습도", value(e.humidityRh, "%"), e.humidityMeasuredAt);
     gap(sheet, 8);
-    add(sheet, button(scan.active ? "수집 진행 상황 보기" : "센서 수집 열기", true, () -> go("scan")));
+    add(sheet, button(scanning() ? "수집 진행 상황 보기" : "센서 수집 열기", true, () -> go("scan")));
   }
 
   private void metric(LinearLayout parent, String title, String val, Instant at) {
@@ -638,7 +645,8 @@ public final class MainActivity extends FieldPages
   }
 
   private void listenGps() {
-    if (preview() || !foreground || !gps() || !permitted() || map == null || listening) return;
+    if (preview() || !foreground || !gps() || !permitted() || listening) return;
+    if (map == null && !"scan".equals(screen)) return;
     for (String p : new String[]{LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER}) {
       if (LocationManager.GPS_PROVIDER.equals(p) &&
           checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) continue;
@@ -656,6 +664,11 @@ public final class MainActivity extends FieldPages
 
   @Override public void onRequestPermissionsResult(int code, String[] names, int[] grants) {
     super.onRequestPermissionsResult(code, names, grants);
+    if (code == 42) {
+      if (BleScan.permitted(this)) startRealScan();
+      else toast("블루투스 스캔 권한이 있어야 센서를 수집할 수 있어요.");
+      if ("scan".equals(screen)) render();
+    }
     if (code == 41) {
       if (!permitted()) {
         store.device.edit().putBoolean("gps", false).apply();
@@ -687,14 +700,111 @@ public final class MainActivity extends FieldPages
   @Override
   void stopScan() {
     scan.stop();
+    if (ble != null) ble.stop();
+  }
+
+  private boolean scanning() {
+    return preview() ? scan.active : ble != null && ble.active;
+  }
+
+  private BleScan.Host bleHost() {
+    return new BleScan.Host() {
+      @Override public UUID userId() { return store.id; }
+      @Override public Location fix() { return lastFix; }
+      @Override public List<MapMarker> sites() { return store.markers(); }
+      @Override public void observed(Measurement m) { store.received(m, "센서 " + m.sensorNo); }
+      @Override public void credited() {
+        store.refreshUser(error -> { if (error == null) onStoreChanged(); });
+      }
+      @Override public void changed() {
+        if ("scan".equals(screen) && scanBar != null) updateRealScan();
+      }
+    };
+  }
+
+  private void startRealScan() {
+    if (!BleScan.permitted(this)) {
+      requestPermissions(BleScan.permissions(), 42);
+      return;
+    }
+    ble.start();
+    if (ble.problem != null) toast(ble.problem);
+    listenGps();
+  }
+
+  private void realScanPage() {
+    eyebrow(body, "BLE   /   실제 센서");
+    gap(body, 6);
+    add(body, txt("주변 센서 탐색", 29, ink, true));
+    gap(body, 8);
+    copy(body, "10초 구간이 끝나면 수신한 센서 값을 공용 서버와 팀 DB에 저장해요. "
+        + "기기 위치와 가장 가까운 센서가 기여 후보가 돼요.");
+    gap(body, 12);
+    LinearLayout c = card(body);
+    scanTitle = txt("", 18, ink, true);
+    add(c, scanTitle);
+    gap(c, 6);
+    scanTime = txt("", 15, muted, false);
+    add(c, scanTime);
+    scanBar = bar(c, 0, 10);
+    gap(c, 10);
+    add(c, button(ble.active ? "수집 중지" : "수집 시작", true, () -> {
+      if (ble.active) ble.stop();
+      else startRealScan();
+      render();
+    }));
+    if (!ble.active && !ble.bluetoothOn()) {
+      gap(c, 8);
+      copy(c, "블루투스가 꺼져 있어요. 켠 뒤 수집을 시작해 주세요.");
+    }
+    if (!gps() || !permitted()) {
+      gap(c, 8);
+      copy(c, "기기 위치가 꺼져 있으면 표본만 저장되고 기여는 인정되지 않아요.");
+    }
+    heading(body, "수신 센서");
+    LinearLayout list = card(body);
+    scanList = txt("", 16, ink, false);
+    add(list, scanList);
+    heading(body, "최근 구간");
+    LinearLayout result = card(body);
+    scanResult = txt("", 15, primary, true);
+    add(result, scanResult);
+    gap(body, 8);
+    transfer = txt("", 14, muted, false);
+    add(body, transfer);
+    gap(body, 8);
+    signalHint = button("유효한 센서 신호를 받지 못했어요 · 지도 이동", false, this::openHome);
+    add(body, signalHint);
+    add(body, button("테스트 모드 열기", false, this::enterReview));
+    updateRealScan();
+  }
+
+  private void updateRealScan() {
+    transfer.setText(ble.transfer);
+    transfer.setVisibility(ble.transfer.isEmpty() ? View.GONE : View.VISIBLE);
+    scanTitle.setText(ble.active ? "●   수집 중" : "○   수집 대기");
+    int sec = ble.seconds();
+    scanTime.setText("완료 " + ble.completed + "구간   ·   현재 " + sec + " / 10초");
+    scanBar.setProgress(sec);
+    StringBuilder s = new StringBuilder();
+    for (Measurement m : ble.visible.values()) {
+      if (s.length() > 0) s.append("\n\n");
+      s.append("센서 ").append(m.sensorNo).append("     ").append(m.rssiDbm).append(" dBm   ·   ")
+          .append(time(m.collectedAt)).append("\n온도   ").append(value(m.temperatureC, "°C"));
+      if (m.humidityRh != null) s.append("   ·   습도 ").append(value(m.humidityRh, "%"));
+      if (m.co2Ppm != null) s.append("   ·   CO₂ ").append(m.co2Ppm).append(" ppm");
+      if (m.eco2Ppm != null) s.append("   ·   eCO₂ ").append(m.eco2Ppm).append(" ppm");
+    }
+    scanList.setText(s.length() == 0 ? "수신된 신호가 없어요." : s.toString());
+    scanResult.setText(ble.result);
+    signalHint.setVisibility(ble.active && ble.completed >= 3 && ble.visible.isEmpty()
+        ? View.VISIBLE : View.GONE);
   }
 
   private void scanPage() {
     page("센서 수집");
     if (!preview()) {
-      heading(body, "실제 BLE 수집 연동 대기");
-      copy(body, "아직 실제 센서 스캔을 시작할 수 없어요.");
-      add(body, button("테스트 모드 열기", false, this::enterReview));
+      realScanPage();
       return;
     }
     eyebrow(body, "BLE   /   모의 신호");
