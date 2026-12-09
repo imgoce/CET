@@ -10,6 +10,12 @@
     <!-- ① 지도 위 우왕이를 기기 위치에 표시 -->
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <!-- 센서 BLE 광고 수신 (DC-1). Android 11 이하는 BLUETOOTH·ADMIN + 위치 권한으로 스캔한다 -->
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_SCAN" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />
 
     <application
         android:networkSecurityConfig="@xml/network_security_config"
