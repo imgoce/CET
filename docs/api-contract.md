@@ -68,6 +68,8 @@
 | opensrc1~5 · 13바이트 이상 | 0~1 온도(int16 ÷ 100), 2~3 습도(uint16 ÷ 100), 4 AQI(uint8), 5~6 TVOC(uint16, ppb), 7~8 eCO₂(uint16, ppm), 9~12 Unix 초(uint32). 뒤의 검증용 바이트는 읽지 않는다. |
 | 이름 변환 | opensrc1→07, opensrc2→15, opensrc3→31, opensrc4→32, opensrc5→33. 예: BLE `opensrc1` → 앱 `sensorNo=7` → 공용 요청 `sensor 07`. |
 
+연구실 BLE 광고 이름은 `sensor` 뒤에 공백 한 칸과 한두 자리 번호가 온다. `sensor 1`과 `sensor 01`은 모두 `sensorNo=1`로 인식하고, 공용 API 2에는 `sensor 01`로 전송한다. 수업용 5대의 BLE 이름은 위 표의 `opensrc1`~`opensrc5`다. 공용 API v4 3쪽에 나오는 `sensor1`·`sensor01`은 HTTP 요청에서 허용하는 표기다.
+
 **`Measurement` · ①이 수신한 BLE 광고를 ⑤가 정규화하고 ③의 저장·통신 모듈과 화면이 공유한다.**
 
 | 키 | 타입 | 규칙 |
@@ -177,7 +179,7 @@
 | `level`, `progress`, `foodBalance` | Long, 각각 1·0·0 | 현재 레벨, 그 레벨에서 먹인 개수, 보유 먹이 |
 | `stage` | Enum, `EGG` | `EGG / BABY / HATCHLING / ADULT`. 1·6·11·16레벨부터 변경 |
 | `drawCount`, `nextDrawCost` | Long, 0·50 | 성공 횟수와 다음 비용. 차감 가능 여부는 레벨·보유 목록도 확인 |
-| `ownedCostumes`, `equippedCostume` | String[], String?, 초기 []·null | 보유 중인 고유 코드와 착용 1개. 네 코드는 §11에 정의 |
+| `ownedCostumes`, `equippedCostume` | String[], String?, 초기 []·null | 보유 중인 고유 코드와 착용 1개. 21종의 식별 코드는 §11의 코스튬 카탈로그를 따른다. |
 
 **닉네임 처리.** 입력 양끝 공백을 제거하고 NFC 정규화한 문자열로 길이·중복을 검사한다. 길이는 유니코드 코드포인트 수, 대소문자는 구분한다. 등록은 DB에서 원자적으로 유일성을 검사한다. 같은 닉네임으로 폰 B에 접속하면 폰 A와 같은 `userId`·펫이 반환되고 공용 업로드 `sender`는 B의 `deviceId`다. 기존 닉네임만으로 접속하는 방식에는 본인 확인이 없다.
 
