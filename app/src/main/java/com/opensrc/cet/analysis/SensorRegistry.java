@@ -15,15 +15,18 @@ public final class SensorRegistry {
                 return OptionalInt.of(COURSE_SENSOR_NUMBERS[i]);
             }
         }
-        if (name == null || name.length() != 9 || !name.startsWith("sensor ")) {
+        // 실제 센서는 "sensor 1"처럼 0 없이 광고하기도 한다 (현장 확인). "sensor 01"·"sensor 1" 모두 받는다.
+        if (name == null || (name.length() != 8 && name.length() != 9) || !name.startsWith("sensor ")) {
             return OptionalInt.empty();
         }
-        char tens = name.charAt(7);
-        char ones = name.charAt(8);
-        if (tens < '0' || tens > '9' || ones < '0' || ones > '9') {
-            return OptionalInt.empty();
+        int sensorNo = 0;
+        for (int i = 7; i < name.length(); i++) {
+            char digit = name.charAt(i);
+            if (digit < '0' || digit > '9') {
+                return OptionalInt.empty();
+            }
+            sensorNo = sensorNo * 10 + (digit - '0');
         }
-        int sensorNo = (tens - '0') * 10 + (ones - '0');
         return isRegistered(sensorNo) && !isCourseSensor(sensorNo)
                 ? OptionalInt.of(sensorNo) : OptionalInt.empty();
     }

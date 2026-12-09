@@ -42,8 +42,13 @@ public class BleCollectionTest {
         }
         assertEquals(29, labCount);
         assertEquals("sensor 07", SensorRegistry.toPublicName(7));
-        for (String invalid : Arrays.asList(null, "sensor 00", "sensor 35", "sensor 1", "pws01",
-                "vs01", "vs02", "opensrc6")) {
+        // 실제 광고는 0 없이 "sensor 1" 로도 온다
+        assertEquals(1, SensorRegistry.fromBleName("sensor 1").getAsInt());
+        assertEquals(9, SensorRegistry.fromBleName("sensor 9").getAsInt());
+        assertEquals(1, SensorRegistry.fromBleName("sensor 01").getAsInt());
+        assertFalse(SensorRegistry.fromBleName("sensor 7").isPresent());   // 7번은 opensrc1 로만
+        for (String invalid : Arrays.asList(null, "sensor 00", "sensor 0", "sensor 35", "sensor ",
+                "sensor 001", "sensor x", "pws01", "vs01", "vs02", "opensrc6")) {
             assertFalse(SensorRegistry.fromBleName(invalid).isPresent());
         }
     }
