@@ -154,6 +154,8 @@ public final class MainActivity extends FieldPages
     if (map != null) map.resume();
     listenGps();
     updateLocationTag();
+    // 설정에서 권한·블루투스를 바꾸고 돌아오면 수집 화면의 안내와 시작 버튼을 다시 판단한다
+    if ("scan".equals(screen) && ble != null && !ble.active) render();
   }
 
   @Override protected void onPause() {

@@ -619,7 +619,8 @@ abstract class FieldPages extends Ui {
     int[] hours = new int[formSlots.slots.size()];
     for (int i = 0; i < hours.length; i++) hours[i] = formSlots.slots.get(i).slotStartHour;
     add(c, button(formHour == 0 ? "수집 시간대 선택" : ReviewField.slot(formHour) + " ▾", false, () ->
-        pick("내 수집 기록이 있는 시간대", hours, true, h -> { formHour = h; render(); })));
+        // 고를 때마다 서버 근거를 다시 받는다. 창을 연 사이에 인정된 수집도 반영된다
+        pick("내 수집 기록이 있는 시간대", hours, true, h -> { formHour = h; formSlots = null; render(); })));
     if (formHour == 0) return;
     FeedbackSlot slot = null;
     for (FeedbackSlot s : formSlots.slots) if (s.slotStartHour == formHour) slot = s;
@@ -631,6 +632,7 @@ abstract class FieldPages extends Ui {
     }
     if (!slot.canSubmit) {
       copy(c, "근거 " + n + "/30건 · " + Math.max(0, 30 - n) + "건 더 수집하면 작성 가능");
+      add(c, button("다시 확인", false, () -> { formSlots = null; render(); }));
       return;
     }
     copy(c, "근거 " + n + "건 · 이번 제출 보상 " + slot.previewFood + "개");
