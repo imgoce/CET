@@ -64,7 +64,9 @@ public final class CollectionUploader {
         /** 팀 DB 일시 실패 → 대기열 (NEED_TEAM_DB) */
         QUEUED_TEAM_DB,
         /** 팀 DB 가 요청을 거절함 (INVALID_INPUT·ID_CONFLICT·USER_NOT_FOUND) → 버림 */
-        REJECTED
+        REJECTED,
+        /** 수집 후 24시간이 지난 미완료 요청을 폐기함 (EX-4-1). 보상 0회 */
+        EXPIRED
     }
 
     public interface Listener {
@@ -119,6 +121,18 @@ public final class CollectionUploader {
     }
 
     /**
+     * 이미 공용 경로를 마친 측정을 새 참여 UUID 로 팀 DB 에만 저장한다.
+     * 앞 구간에서 표본으로 보낸 측정이 이번 구간의 개인 기여 후보가 됐을 때 쓴다.
+     * 공용 API 2 에는 다시 보내지 않고 처음 받은 publicRoute·publicId 를 그대로 쓴다 (공용 중복 기록 방지).
+     */
+    public void submitPublished(CollectionInput draft, String deviceId, PublicRoute route, Long publicId,
+                                Listener listener) {
+        Objects.requireNonNull(listener, "listener");
+        commit(new PendingCollection(draft, deviceId, PendingCollection.State.NEED_TEAM_DB, route, publicId),
+                listener);
+    }
+
+    /**
      * 대기열을 다시 처리한다 (앱 시작·네트워크 복구 때). 24시간이 지난 기록은 버린다.
      * PUBLIC_UNKNOWN 은 자동으로 다시 보내지 않는다.
      */
@@ -126,7 +140,9 @@ public final class CollectionUploader {
         Objects.requireNonNull(listener, "listener");
         for (PendingCollection record : store.all()) {
             if (expired(record)) {
+                // EX-4-1: 만료된 미완료 요청은 폐기하고 화면에 미완료 상태를 알린다
                 store.remove(record.collectionId());
+                listener.onDone(record, Outcome.EXPIRED, null, null);
                 continue;
             }
             switch (record.state) {

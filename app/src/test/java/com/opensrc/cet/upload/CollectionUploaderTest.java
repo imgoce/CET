@@ -231,6 +231,19 @@ public class CollectionUploaderTest {
 
         assertEquals(1, committed.size());
         assertTrue(store.all().isEmpty());
+        assertEquals(CollectionUploader.Outcome.EXPIRED, outcomes.get(outcomes.size() - 1));
+    }
+
+    @Test
+    public void 이미_공용에_보낸_측정은_팀DB에만_같은_공용id로_저장한다() {
+        dbReplies.add(saved());
+
+        uploader(false).submitPublished(draft(20), "phone-1", PublicRoute.UPLOADED, 77L, listener);
+
+        assertEquals(1, committed.size());
+        assertEquals(Long.valueOf(77L), committed.get(0).publicId);
+        assertEquals(PublicRoute.UPLOADED, committed.get(0).publicRoute);
+        assertEquals(CollectionUploader.Outcome.SAVED, outcomes.get(0));
     }
 
     @Test
