@@ -50,7 +50,7 @@ public final class MainActivity extends FieldPages
   private Bundle mapState;
   private boolean following = true, resumed, listening;
   private LinearLayout menu, legend, sheet;
-  private TextView scanTitle, scanTime, scanList, scanResult, signalHint;
+  private TextView scanTitle, scanTime, scanList, scanResult, signalHint, scanDiag;
   private ProgressBar scanBar;
   private TextView transfer;
   private boolean expanded, foreground;
@@ -775,6 +775,10 @@ public final class MainActivity extends FieldPages
     gap(body, 8);
     signalHint = button("유효한 센서 신호를 받지 못했어요 · 지도 이동", false, this::openHome);
     add(body, signalHint);
+    heading(body, "수신 진단");
+    LinearLayout diag = card(body);
+    scanDiag = txt("", 13, muted, false);
+    add(diag, scanDiag);
     add(body, button("테스트 모드 열기", false, this::enterReview));
     updateRealScan();
   }
@@ -797,6 +801,7 @@ public final class MainActivity extends FieldPages
     }
     scanList.setText(s.length() == 0 ? "수신된 신호가 없어요." : s.toString());
     scanResult.setText(ble.result);
+    if (scanDiag != null) scanDiag.setText(ble.diagnostics());
     signalHint.setVisibility(ble.active && ble.completed >= 3 && ble.visible.isEmpty()
         ? View.VISIBLE : View.GONE);
   }

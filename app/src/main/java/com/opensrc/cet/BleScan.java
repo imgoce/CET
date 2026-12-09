@@ -70,6 +70,9 @@ final class BleScan {
   final Map<Integer, Measurement> visible = new TreeMap<>();
   /** 이번 실행에서 기여가 인정된 (센서, 측정시각). 같은 측정의 중복 기여를 막는다 */
   private final Set<String> credited = new HashSet<>();
+  /** 진단: 이번 수집에서 받은 모든 BLE 광고 수와, 센서 후보인데 버려진 광고 (MAC → 사유) */
+  int rawSeen;
+  final Map<String, String> rejected = new LinkedHashMap<>();
 
   boolean active;
   int completed;
@@ -180,6 +183,8 @@ final class BleScan {
     }
     buffer.clear();
     visible.clear();
+    rejected.clear();
+    rawSeen = 0;
     completed = 0;
     result = "첫 구간의 신호를 기다리고 있어요.";
     ScanSettings settings =
@@ -238,13 +243,55 @@ final class BleScan {
         // BLUETOOTH_CONNECT 가 없으면 광고 이름만 쓴다
       }
     }
+    byte[] data = record.getServiceData(SERVICE);
+    rawSeen++;
     Optional<Measurement> m =
-        parser.parse(name, record.getServiceData(SERVICE), r.getDevice().getAddress(), r.getRssi(),
-            Instant.now());
-    if (!m.isPresent()) return;
+        parser.parse(name, data, r.getDevice().getAddress(), r.getRssi(), Instant.now());
+    if (!m.isPresent()) {
+      note(name, data, r);
+      return;
+    }
+    rejected.remove(r.getDevice().getAddress());
     buffer.add(m.get());
     visible.put(m.get().sensorNo, m.get());
     host.changed();
+  }
+
+  /**
+   * 진단용: 센서처럼 보이는 광고(0x181A 데이터가 있거나 이름이 opensrc·sensor 로 시작)가 왜 버려졌는지
+   * 기기 MAC 별 마지막 사유를 남긴다. 수집 화면 하단에 표시한다.
+   */
+  private void note(String name, byte[] data, ScanResult r) {
+    boolean looksLikeSensor = data != null
+        || (name != null && (name.startsWith("opensrc") || name.startsWith("sensor")));
+    if (!looksLikeSensor) return;
+    String reason;
+    if (!com.opensrc.cet.analysis.SensorRegistry.fromBleName(name).isPresent()) {
+      reason = "이름 형식 불일치";
+    } else if (data == null) {
+      reason = "0x181A 데이터 없음";
+    } else if (r.getRssi() < -85) {
+      reason = "신호 약함";
+    } else {
+      reason = "길이·값 범위 불일치";
+    }
+    StringBuilder hex = new StringBuilder();
+    if (data != null) for (byte b : data) hex.append(String.format(Locale.ROOT, "%02X", b));
+    if (rejected.size() >= 8 && !rejected.containsKey(r.getDevice().getAddress())) return;
+    rejected.put(r.getDevice().getAddress(),
+        "'" + name + "'  " + r.getRssi() + " dBm  · " + reason
+            + "\n  " + (data == null ? "데이터 없음" : data.length + "바이트 " + hex));
+    host.changed();
+  }
+
+  /** 진단 문구: 받은 광고 수와 버려진 센서 후보 광고 */
+  String diagnostics() {
+    StringBuilder s = new StringBuilder("받은 BLE 광고 " + rawSeen + "건");
+    if (rawSeen == 0 && active) {
+      s.append("\n광고가 하나도 안 들어와요. 폰 설정의 '위치'(GPS)와 근처 기기 권한을 켜 주세요.");
+    }
+    for (String line : rejected.values()) s.append("\n\n").append(line);
+    return s.toString();
   }
 
   private void close(Instant start, Instant closedAt) {
