@@ -383,6 +383,75 @@ public final class MainActivity extends FieldPages
     }
     buildMenu();
     drawSheet();
+    // 지도에 들어올 때마다 의뢰를 다시 읽어, 응답이 10건에 도달한 의뢰는 내린다 (FQ-1)
+    loadQuests();
+  }
+
+  // ---------- 현장 의뢰 (FQ-1·2·2-1) ----------
+
+  private static final ZoneId KST = ZoneId.of("Asia/Seoul");
+  /** 이번 실행에서 서버에 안내를 요청한 키 (날짜/센서/시간대). 서버가 기기와 무관하게 최초 1회만 승인한다 */
+  private final Set<String> questAsked = new HashSet<>();
+  private int promptResponses;
+
+  /** 현재 KST 3시간대 시작 시각. 9~21시 밖이면 0 */
+  static int currentSlotHour() {
+    int h = ZonedDateTime.now(KST).getHour();
+    return h < 9 || h >= 21 ? 0 : 9 + (h - 9) / 3 * 3;
+  }
+
+  /** 현재 시간대에 열린 의뢰 센서 */
+  private Set<Integer> liveQuests() {
+    Set<Integer> out = new HashSet<>();
+    FieldQuests q = store.quests();
+    int hour = currentSlotHour();
+    if (q == null || hour == 0) return out;
+    for (Quest quest : q.quests) if (quest.slotStartHour == hour) out.add(quest.sensorNo);
+    return out;
+  }
+
+  private void loadQuests() {
+    if (preview() || store.id == null) return;
+    store.loadQuests(error -> {
+      if (isFinishing() || error != null) return;
+      if ("home".equals(screen)) drawSheet();
+      checkQuestPrompt();
+    });
+  }
+
+  /** FQ-2: 폰 GPS 에서 50m 이내인 현재 시간대 의뢰 중 가장 가까운 한 곳만 서버에 안내를 요청한다 */
+  private void checkQuestPrompt() {
+    if (preview() || lastFix == null || !"home".equals(screen)) return;
+    int hour = currentSlotHour();
+    Set<Integer> live = liveQuests();
+    if (hour == 0 || live.isEmpty()) return;
+    int best = 0;
+    float bestDistance = Float.MAX_VALUE;
+    for (MapMarker m : store.markers()) {
+      if (!live.contains(m.sensorNo)) continue;
+      float[] d = new float[1];
+      Location.distanceBetween(lastFix.getLatitude(), lastFix.getLongitude(), m.latitude, m.longitude, d);
+      if (d[0] <= 50 && (d[0] < bestDistance || (d[0] == bestDistance && m.sensorNo < best))) {
+        best = m.sensorNo;
+        bestDistance = d[0];
+      }
+    }
+    if (best == 0) return;
+    LocalDate today = LocalDate.now(KST);
+    String key = today + "/" + best + "/" + hour;
+    if (!questAsked.add(key)) return;
+    int sensor = best;
+    store.claimQuest(today, sensor, hour, (prompt, error) -> {
+      if (error != null) {
+        questAsked.remove(key);   // 연결 실패는 다음 위치 갱신 때 다시 묻는다
+        return;
+      }
+      if (prompt.show && !isFinishing()) {
+        promptSensor = sensor;
+        promptResponses = prompt.responseN;
+        if ("home".equals(screen)) drawSheet();
+      }
+    });
   }
 
   private LatLng reviewPosition() {
@@ -483,6 +552,16 @@ public final class MainActivity extends FieldPages
             }));
       }
     } else {
+      Set<Integer> quests = liveQuests();
+      if (map != null) map.quests(quests);
+      if (promptSensor != 0 && quests.contains(promptSensor)) {
+        int sensor = promptSensor;
+        add(mapNotice, button("이곳은 " + ReviewField.slot(currentSlotHour()) + " 이용 후기가 "
+            + promptResponses + "건뿐이야. 잠깐 쉬기에 어땠어?  ›", false, () -> {
+              promptSensor = 0;
+              openForm(sensor);
+            }));
+      }
       com.opensrc.cet.map.SensorMapModel.Banner banner = store.sensorMap().banner();
       if (!banner.text.isEmpty()) {
         copy(mapNotice, banner.text);
@@ -500,6 +579,11 @@ public final class MainActivity extends FieldPages
     line.addView(button("지점 선택  ⌄", false, this::chooseSite));
     if (preview() && e.sensorNo != 0 && store.review.quest(e.sensorNo)) {
       add(sheet, button("이 지점의 의뢰 · " + ReviewField.slot(12) + " 의견 작성", false, this::openForm));
+    }
+    if (!preview() && e.sensorNo != 0 && liveQuests().contains(e.sensorNo)) {
+      int sensor = e.sensorNo;
+      add(sheet, button("이 지점의 의뢰 · " + ReviewField.slot(currentSlotHour()) + " 의견 작성", false,
+          () -> openForm(sensor)));
     }
     if (!preview() && e.sensorNo != 0) {
       MapMarker marker = store.sensorMap().marker(e.sensorNo);
@@ -597,6 +681,7 @@ public final class MainActivity extends FieldPages
     if (readingFallback != null) readingFallback.setVisibility(lastFix == null ? View.VISIBLE : View.GONE);
     if (map != null) map.setPosition(lastFix == null ? null : new LatLng(lastFix.getLatitude(), lastFix.getLongitude()));
     updateLocationTag();
+    checkQuestPrompt();
   }
 
   private void recenter() {
@@ -682,7 +767,8 @@ public final class MainActivity extends FieldPages
   }
 
   @Override public void onLocationChanged(Location fix) {
-    if (!listening || !foreground || map == null || !gps() || !permitted()) return;
+    // 수집 중에는 지도 밖 화면에서도 위치를 받아야 기여 후보를 정할 수 있다 (§06)
+    if (!listening || !foreground || !gps() || !permitted()) return;
     if (CampusLocation.accept(lastFix, fix)) {
       lastFix = new Location(fix);
       displayFix();
@@ -714,17 +800,31 @@ public final class MainActivity extends FieldPages
       @Override public Location fix() { return lastFix; }
       @Override public List<MapMarker> sites() { return store.markers(); }
       @Override public void observed(Measurement m) { store.received(m, "센서 " + m.sensorNo); }
-      @Override public void credited() {
-        store.refreshUser(error -> { if (error == null) onStoreChanged(); });
+      @Override public void saved(CollectionResult r) {
+        store.applyCollection(r);
+        if (r.replayed || r.grants.isEmpty()) return;
+        // RW-7: 새로 받은 먹이와 사유를 2초 동안 보여 준다 (재생 응답은 알리지 않는다)
+        int food = 0;
+        List<String> reasons = new ArrayList<>();
+        for (Grant g : r.grants) {
+          food += g.food;
+          reasons.add(g.reason == GrantReason.FIRST_SENSOR_DAY ? "오늘 첫 수집"
+              : g.reason == GrantReason.SHADOW_FIVE ? "음영 지역 5회" : g.reason == GrantReason.NORMAL_FIVE
+                  ? "일반 지역 5회" : "피드백");
+        }
+        Toast.makeText(MainActivity.this, "먹이 " + food + "개 · " + String.join(", ", reasons),
+            Toast.LENGTH_SHORT).show();
       }
       @Override public void changed() {
         if ("scan".equals(screen) && scanBar != null) updateRealScan();
+        if (ble.problem != null && !ble.active && "scan".equals(screen)) render();
       }
     };
   }
 
   private void startRealScan() {
     if (!BleScan.permitted(this)) {
+      store.device.edit().putBoolean("askedBle", true).apply();
       requestPermissions(BleScan.permissions(), 42);
       return;
     }
@@ -739,7 +839,7 @@ public final class MainActivity extends FieldPages
     add(body, txt("주변 센서 탐색", 29, ink, true));
     gap(body, 8);
     copy(body, "10초 구간이 끝나면 수신한 센서 값을 공용 서버와 팀 DB에 저장해요. "
-        + "기기 위치와 가장 가까운 센서가 기여 후보가 돼요.");
+        + "기기 위치와 가장 가까운 센서가 기여 후보가 되고, 서버가 승인하면 기여로 인정돼요.");
     gap(body, 12);
     LinearLayout c = card(body);
     scanTitle = txt("", 18, ink, true);
@@ -749,14 +849,37 @@ public final class MainActivity extends FieldPages
     add(c, scanTime);
     scanBar = bar(c, 0, 10);
     gap(c, 10);
-    add(c, button(ble.active ? "수집 중지" : "수집 시작", true, () -> {
+    boolean allowed = BleScan.permitted(this);
+    boolean denied = !allowed && flag("askedBle", false);
+    boolean btOff = !ble.active && !ble.bluetoothOn();
+    TextView start = button(ble.active ? "수집 중지" : "수집 시작", true, () -> {
       if (ble.active) ble.stop();
       else startRealScan();
       render();
-    }));
-    if (!ble.active && !ble.bluetoothOn()) {
+    });
+    add(c, start);
+    if (!ble.active && (denied || btOff)) inactive(start);
+    if (denied) {
+      // EX-2: 필수 권한이 거부되면 수집을 막고 설정 방법을 안내한다. 지도·펫은 그대로 쓸 수 있다.
       gap(c, 8);
-      copy(c, "블루투스가 꺼져 있어요. 켠 뒤 수집을 시작해 주세요.");
+      copy(c, "블루투스 스캔과 위치 권한이 있어야 수집할 수 있어요. "
+          + "설정 › 애플리케이션 › 권한에서 ‘근처 기기’와 ‘위치’를 허용해 주세요.");
+      add(c, button("권한 다시 요청", false, () -> requestPermissions(BleScan.permissions(), 42)));
+      add(c, button("앱 설정 열기", false, () -> startActivity(new Intent(
+          android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+          android.net.Uri.parse("package:" + getPackageName())))));
+    } else if (btOff) {
+      // EX-1
+      gap(c, 8);
+      copy(c, ble.problem != null ? ble.problem : "블루투스가 꺼져 있어요. 켠 뒤 수집을 시작해 주세요.");
+      add(c, button("블루투스 켜기", false, () -> {
+        try {
+          startActivity(new Intent(android.bluetooth.BluetoothAdapter.ACTION_REQUEST_ENABLE));
+        } catch (RuntimeException e) {
+          startActivity(new Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS));
+        }
+      }));
+      add(c, button("다시 확인", false, this::render));
     }
     if (!gps() || !permitted()) {
       gap(c, 8);
@@ -785,17 +908,21 @@ public final class MainActivity extends FieldPages
   }
 
   private void updateRealScan() {
-    transfer.setText(ble.transfer);
-    transfer.setVisibility(ble.transfer.isEmpty() ? View.GONE : View.VISIBLE);
+    String counts = "이번 수집 · 전송 " + ble.sentCount + "건 · 서버 승인 기여 " + ble.creditedCount + "회";
+    transfer.setText(ble.transfer.isEmpty() ? counts : ble.transfer + "\n" + counts);
+    transfer.setVisibility(ble.sentCount == 0 && ble.transfer.isEmpty() ? View.GONE : View.VISIBLE);
     scanTitle.setText(ble.active ? "●   수집 중" : "○   수집 대기");
     int sec = ble.seconds();
     scanTime.setText("완료 " + ble.completed + "구간   ·   현재 " + sec + " / 10초");
     scanBar.setProgress(sec);
     StringBuilder s = new StringBuilder();
+    Instant recent = Instant.now().minusSeconds(15);
     for (Measurement m : ble.visible.values()) {
+      if (m.collectedAt.isBefore(recent)) continue;   // 최근 15초 안에 받은 센서만 보여 준다
       if (s.length() > 0) s.append("\n\n");
-      s.append("센서 ").append(m.sensorNo).append("     ").append(m.rssiDbm).append(" dBm   ·   ")
-          .append(time(m.collectedAt)).append("\n온도   ").append(value(m.temperatureC, "°C"));
+      String name = ble.names.get(m.sensorNo);
+      s.append(name == null ? "센서 " + m.sensorNo : name).append("  ·  센서 ").append(m.sensorNo)
+          .append("     ").append(m.rssiDbm).append(" dBm\n온도   ").append(value(m.temperatureC, "°C"));
       if (m.humidityRh != null) s.append("   ·   습도 ").append(value(m.humidityRh, "%"));
       if (m.co2Ppm != null) s.append("   ·   CO₂ ").append(m.co2Ppm).append(" ppm");
       if (m.eco2Ppm != null) s.append("   ·   eCO₂ ").append(m.eco2Ppm).append(" ppm");
@@ -803,9 +930,10 @@ public final class MainActivity extends FieldPages
     scanList.setText(s.length() == 0 ? "수신된 신호가 없어요." : s.toString());
     scanResult.setText(ble.result);
     if (scanDiag != null) scanDiag.setText(ble.diagnostics());
-    signalHint.setVisibility(ble.active && ble.completed >= 3 && ble.visible.isEmpty()
-        ? View.VISIBLE : View.GONE);
+    // EX-3: 30초간 유효 패킷이 없으면 안내와 지도 이동 버튼
+    signalHint.setVisibility(ble.silent() ? View.VISIBLE : View.GONE);
   }
+
 
   private void scanPage() {
     page("센서 수집");

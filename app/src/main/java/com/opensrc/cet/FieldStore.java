@@ -259,6 +259,120 @@ final class FieldStore {
         });
   }
 
+  // ---------- 수집 결과 반영 (RW-6·7, NF-2) ----------
+
+  /**
+   * 팀 DB 수집 저장 성공 응답의 잔액·잔여 횟수를 바로 반영한다 (저장 성공 후 1초 이내, NF-2).
+   * 재생 응답(replayed)은 최초 당시 값일 수 있어 서버에서 다시 읽는다 (§13 재시도 규약).
+   */
+  void applyCollection(CollectionResult r) {
+    if (r == null || user == null) return;
+    if (r.replayed) {
+      refreshUser(error -> { if (error == null) onChange.run(); });
+      return;
+    }
+    PetState p = user.pet;
+    user = new UserState(user.userId, user.nickname,
+        new PetState(p.level, p.progress, r.foodBalance, p.stage, p.drawCount, p.nextDrawCost,
+            p.ownedCostumes, p.equippedCostume),
+        user.normalTotal + (r.credited && !r.isShadowBefore ? 1 : 0),
+        user.shadowTotal + (r.credited && r.isShadowBefore ? 1 : 0),
+        r.normalRemainder, r.shadowRemainder);
+    onChange.run();
+  }
+
+  private void applyBalance(long foodBalance) {
+    if (user == null) return;
+    PetState p = user.pet;
+    setPet(new PetState(p.level, p.progress, foodBalance, p.stage, p.drawCount, p.nextDrawCost,
+        p.ownedCostumes, p.equippedCostume));
+  }
+
+  // ---------- 현장 피드백 (FB-1~3, RW-4·7) ----------
+
+  interface Got<T> {
+    void run(T data, String error);
+  }
+
+  /** FB-1: 이 센서에서 오늘 내 승인 기록이 있는 시간대와 근거 건수 */
+  void feedbackSlots(int sensorNo, Got<FeedbackSlots> done) {
+    UUID who = id;
+    db.getFeedbackSlots(who, sensorNo, r -> {
+      if (!who.equals(id)) return;
+      done.run(r.ok ? r.data : null, r.ok ? null : message(r.error));
+    });
+  }
+
+  private static String pendingKey(int sensorNo, java.time.LocalDate date, int hour) {
+    return "fb.pending." + sensorNo + "." + date + "." + hour;
+  }
+
+  /**
+   * FB-3: 제출. 같은 묶음(센서·수집일·시간대)을 다시 보내면 처음 발급한 feedbackId 를 재사용해
+   * 응답 유실 뒤 재전송해도 글·지급이 한 번만 반영된다 (NF-6).
+   */
+  void submitFeedback(int sensorNo, java.time.LocalDate date, int hour, FeltTemp temp,
+      FeltHumidity humidity, List<Issue> issues, String memo, Got<FeedbackResult> done) {
+    UUID who = id;
+    String key = pendingKey(sensorNo, date, hour);
+    String saved = account.getString(key, null);
+    UUID feedbackId = saved == null ? UUID.randomUUID() : UUID.fromString(saved);
+    account.edit().putString(key, feedbackId.toString()).apply();
+    FeedbackInput input;
+    try {
+      input = new FeedbackInput(feedbackId, who, sensorNo, date, hour, temp, humidity, issues, memo);
+    } catch (IllegalArgumentException bad) {
+      done.run(null, "입력값을 확인해 주세요.");
+      return;
+    }
+    db.submitFeedback(input, r -> {
+      if (!who.equals(id)) return;
+      if (r.ok) {
+        if (r.data.replayed) refreshUser(error -> onChange.run());
+        else applyBalance(r.data.foodBalance);
+        done.run(r.data, null);
+      } else {
+        // 서버가 거절한 요청은 다음에 새 UUID 로 보낸다. 연결 실패는 같은 UUID 로 재시도한다.
+        if (!r.error.retryable) account.edit().remove(key).apply();
+        done.run(null, message(r.error));
+      }
+    });
+  }
+
+  /** FB-4·AG-5: 게시판 (다른 학생 글 포함, summary 는 ⑤ 분석 결과) */
+  void board(int sensorNo, int hour, Got<FeedbackBoard> done) {
+    UUID who = id;
+    db.getFeedbackBoard(sensorNo, hour, null, r -> {
+      if (who != null && !who.equals(id)) return;
+      done.run(r.ok ? r.data : null, r.ok ? null : message(r.error));
+    });
+  }
+
+  // ---------- 현장 의뢰 (FQ-1·2) ----------
+
+  private FieldQuests quests;
+
+  FieldQuests quests() {
+    return quests;
+  }
+
+  void loadQuests(Done done) {
+    if (review != null) return;
+    db.getFieldQuests(r -> {
+      if (r.ok) quests = r.data;
+      done.run(r.ok ? null : message(r.error));
+    });
+  }
+
+  /** FQ-2-1: 서버가 이 학생의 첫 안내로 승인했을 때만 show=true */
+  void claimQuest(java.time.LocalDate date, int sensorNo, int hour, Got<QuestPrompt> done) {
+    UUID who = id;
+    db.claimQuestPrompt(who, date, sensorNo, hour, r -> {
+      if (!who.equals(id)) return;
+      done.run(r.ok ? r.data : null, r.ok ? null : message(r.error));
+    });
+  }
+
   // ---------- 랭킹 (RK) ----------
 
   /** 마지막으로 받은 랭킹. 아직 없으면 null 이고 서버에 요청한다 */
@@ -381,6 +495,12 @@ final class FieldStore {
         return "입력값을 확인해 주세요.";
       case INSUFFICIENT_FOOD:
         return "먹이가 부족해요.";
+      case FEEDBACK_EXPIRED:
+        return "수집한 날에만 작성할 수 있어요. 오늘 다시 수집해 주세요.";
+      case NOT_ELIGIBLE:
+        return "근거가 30건 이상이어야 작성할 수 있어요.";
+      case FEEDBACK_EXISTS:
+        return "이 센서·시간대에는 이미 글을 썼어요.";
       case LEVEL_LOCKED:
         return "성체가 되는 Lv.16에 열려요.";
       case ALL_OWNED:
