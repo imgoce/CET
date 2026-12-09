@@ -168,7 +168,8 @@ public final class MainActivity extends FieldPages
   }
 
   private void detachHome() {
-    stopGps();
+    // 실제 수집 중이면 어느 화면에 있든 GPS 를 유지한다. 위치가 있어야 기여 후보를 정할 수 있다 (§06)
+    if (!scanning()) stopGps();
     if (map != null) {
       mapState = map.save();
       map.close();
@@ -646,7 +647,7 @@ public final class MainActivity extends FieldPages
 
   private void listenGps() {
     if (preview() || !foreground || !gps() || !permitted() || listening) return;
-    if (map == null && !"scan".equals(screen)) return;
+    if (map == null && !scanning() && !"scan".equals(screen)) return;
     for (String p : new String[]{LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER}) {
       if (LocationManager.GPS_PROVIDER.equals(p) &&
           checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) continue;

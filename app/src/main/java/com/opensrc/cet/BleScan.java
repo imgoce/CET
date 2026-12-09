@@ -68,8 +68,12 @@ final class BleScan {
   private final List<Measurement> buffer = new ArrayList<>();
   /** 화면 표시용: 센서별 마지막 수신 */
   final Map<Integer, Measurement> visible = new TreeMap<>();
-  /** 이번 실행에서 기여가 인정된 (센서, 측정시각). 같은 측정의 중복 기여를 막는다 */
-  private final Set<String> credited = new HashSet<>();
+
+  /**
+   * 이번 실행에서 이미 전송한 (센서, 측정시각). 기여 여부와 상관없이 한 번 보낸 측정은 다시 보내지 않는다.
+   * 센서가 다음 측정을 하기 전까지 같은 값을 반복 광고해도 공용 서버에 중복 기록이 쌓이지 않게 한다.
+   */
+  private final Set<String> sent = new HashSet<>();
   /** 진단: 이번 수집에서 받은 모든 BLE 광고 수와, 센서 후보인데 버려진 광고 (MAC → 사유) */
   int rawSeen;
   final Map<String, String> rejected = new LinkedHashMap<>();
@@ -305,16 +309,21 @@ final class BleScan {
     Location fix = host.fix();
     Optional<CollectionWindowSelector.Selection<Measurement>> picked =
         selector.select(start, closedAt, window,
-            (sensor, measuredAt) -> credited.contains(sensor + "@" + measuredAt),
+            (sensor, measuredAt) -> sent.contains(key(sensor, measuredAt)),
             fix == null ? null : fix.getLatitude(), fix == null ? null : fix.getLongitude(),
             host.sites());
+    // 펫은 반복 광고여도 실제 수신값으로 갱신한다 (§10)
+    if (picked.isPresent()) picked.get().petObservation().ifPresent(host::observed);
     if (!picked.isPresent() || picked.get().measurements().isEmpty()) {
-      result = "구간 " + number + " 완료 · 유효 신호 없음";
+      TreeSet<Integer> heard = new TreeSet<>();
+      for (Measurement m : window) heard.add(m.sensorNo);
+      result = "구간 " + number + " 완료 · "
+          + (heard.isEmpty() ? "유효 신호 없음" : "새 측정 없음 (센서 " + join(heard) + " 수신 중)");
       host.changed();
       return;
     }
     CollectionWindowSelector.Selection<Measurement> s = picked.get();
-    picked.get().petObservation().ifPresent(host::observed);
+    for (Measurement m : s.measurements()) sent.add(key(m.sensorNo, m.measuredAt));
     StringBuilder text = new StringBuilder("구간 " + number + " 완료 · 센서 ");
     for (int i = 0; i < s.measurements().size(); i++) {
       if (i > 0) text.append(", ");
@@ -332,6 +341,19 @@ final class BleScan {
     host.changed();
   }
 
+  private static String key(int sensor, Instant measuredAt) {
+    return sensor + "@" + measuredAt;
+  }
+
+  private static String join(Collection<Integer> numbers) {
+    StringBuilder s = new StringBuilder();
+    for (int n : numbers) {
+      if (s.length() > 0) s.append(", ");
+      s.append(n);
+    }
+    return s.toString();
+  }
+
   private void onUpload(
       com.opensrc.cet.upload.PendingCollection record,
       CollectionUploader.Outcome outcome,
@@ -341,7 +363,6 @@ final class BleScan {
     switch (outcome) {
       case SAVED:
         if (r != null && r.credited) {
-          credited.add(sensor + "@" + record.draft.measurement.measuredAt);
           transfer = "센서 " + sensor + " 저장 · 기여 인정 · 먹이 " + r.foodBalance;
           host.credited();
         } else {
