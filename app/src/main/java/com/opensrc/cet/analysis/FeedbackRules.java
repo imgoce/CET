@@ -49,11 +49,15 @@ public final class FeedbackRules {
         INVALID_INPUT, NOT_ELIGIBLE, FEEDBACK_EXPIRED, FEEDBACK_EXISTS, @Deprecated DAILY_LIMIT
     }
 
-    static int slotStart(int kstHour) {
-        return kstHour >= 9 && kstHour < 21 ? 9 + (kstHour - 9) / 3 * 3 : -1;
+    /** 8개 구간 시작 시각 (KST 3시간씩, 시작 포함·끝 제외) */
+    public static final int[] SLOT_STARTS = {0, 3, 6, 9, 12, 15, 18, 21};
+
+    /** 0~23시 → 그 시각이 속한 구간 시작 (00:00 → 0, 23:59 → 21). 범위 밖이면 -1 */
+    public static int slotStart(int kstHour) {
+        return kstHour >= 0 && kstHour < 24 ? kstHour / 3 * 3 : -1;
     }
 
-    static boolean validSlot(int hour) {
+    public static boolean validSlot(int hour) {
         return hour >= 0 && hour == slotStart(hour);
     }
 
@@ -78,6 +82,14 @@ public final class FeedbackRules {
 
     public static Decision evaluateSlot(int sensorNo, LocalDate collectionDate, int slotStartHour,
             int evidenceCount, boolean alreadySubmitted, int dailyFeedbackFoodGranted, Instant submittedAt) {
+        return evaluateSlot(sensorNo, collectionDate, slotStartHour, evidenceCount, false, alreadySubmitted,
+                dailyFeedbackFoodGranted, submittedAt);
+    }
+
+    /** §09 r4: 근거 1건 이상이면 제출 가능. 사진 한 장이면 +2, 일일 60개 한도 */
+    public static Decision evaluateSlot(int sensorNo, LocalDate collectionDate, int slotStartHour,
+            int evidenceCount, boolean withPhoto, boolean alreadySubmitted, int dailyFeedbackFoodGranted,
+            Instant submittedAt) {
         if (!SensorRegistry.isRegistered(sensorNo) || collectionDate == null || !validSlot(slotStartHour)
                 || submittedAt == null || evidenceCount < 0 || dailyFeedbackFoodGranted < 0
                 || dailyFeedbackFoodGranted > PetRewards.DAILY_FEEDBACK_FOOD_LIMIT) {
@@ -92,7 +104,7 @@ public final class FeedbackRules {
         if (evidenceCount < PetRewards.MIN_FEEDBACK_EVIDENCE) {
             return reject(ErrorCode.NOT_ELIGIBLE);
         }
-        return new Decision(null, null, PetRewards.forFeedback(evidenceCount, dailyFeedbackFoodGranted));
+        return new Decision(null, null, PetRewards.forFeedback(evidenceCount, withPhoto, dailyFeedbackFoodGranted));
     }
 
     public static Decision evaluate(UUID feedbackId, UUID userId, int sensorNo, LocalDate collectionDate,

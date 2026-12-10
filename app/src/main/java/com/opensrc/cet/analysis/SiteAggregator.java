@@ -16,7 +16,7 @@ import java.util.function.Predicate;
 
 /** Aggregates successful getAnalysisInputs results. Adapters read the team's input DTOs. */
 public final class SiteAggregator<I extends Enum<I>> {
-    private static final int SLOT_COUNT = 4;
+    private static final int SLOT_COUNT = FeedbackRules.SLOT_STARTS.length;   // 8 (00~24시, 3시간씩)
     private final LocalDate firstDate;
     private final LocalDate lastDate;
     private final List<Bucket<I>> buckets = new ArrayList<>();
@@ -73,7 +73,7 @@ public final class SiteAggregator<I extends Enum<I>> {
             Bucket<I> bucket = buckets.get(i);
             // 공식 응답 수가 있는 구간만 공개
             if (bucket.responseN != null) {
-                results.add(new SiteSlot<>(1 + i / SLOT_COUNT, 9 + 3 * (i % SLOT_COUNT), bucket));
+                results.add(new SiteSlot<>(1 + i / SLOT_COUNT, 3 * (i % SLOT_COUNT), bucket));
             }
         }
         return Collections.unmodifiableList(results);
@@ -91,7 +91,7 @@ public final class SiteAggregator<I extends Enum<I>> {
         if (!SensorRegistry.isRegistered(sensor) || !FeedbackRules.validSlot(slotStartHour)) {
             return null;
         }
-        return buckets.get((sensor - 1) * SLOT_COUNT + (slotStartHour - 9) / 3);
+        return buckets.get((sensor - 1) * SLOT_COUNT + slotStartHour / 3);
     }
 
     private boolean inPeriod(LocalDate day) {
