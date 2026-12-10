@@ -71,7 +71,7 @@ public final class MainActivity extends FieldPages
   private LinearLayout mapNotice;
   private TextView readingFallback;
   private String pending = "home";
-  private TextView homePetButton;
+  private boolean sensorPanelOpen;
   private LocationManager locations;
   static final DateTimeFormatter CLOCK =
       DateTimeFormatter.ofPattern("HH:mm", Locale.KOREA).withZone(ZoneId.of("Asia/Seoul"));
@@ -87,6 +87,7 @@ public final class MainActivity extends FieldPages
   @Override
   public void onCreate(Bundle state) {
     super.onCreate(state);
+    SystemBars.hideStatusBar(getWindow());
     if (Build.VERSION.SDK_INT >= 33) {
       getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
           android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::onBackPressed);
@@ -115,6 +116,7 @@ public final class MainActivity extends FieldPages
       promptSensor = state.getInt("prompt");
       mapState = state.getBundle("mapState");
       following = state.getBoolean("following", true);
+      sensorPanelOpen = state.getBoolean("sensorPanelOpen");
     }
     render();
   }
@@ -124,6 +126,7 @@ public final class MainActivity extends FieldPages
     super.onSaveInstanceState(out);
     out.putBundle("mapState", map == null ? mapState : map.save());
     out.putBoolean("following", following);
+    out.putBoolean("sensorPanelOpen", sensorPanelOpen);
     out.putString("page", screen);
     out.putInt("boardSensor", boardSensor);
     out.putInt("boardHour", boardHour);
@@ -217,7 +220,6 @@ public final class MainActivity extends FieldPages
         PetState pet = store.state().pet;
         map.updatePet(pet);
         map.select(store.selected(), store.petEnvironment());
-        homePetButton.setText("내 펫  Lv." + pet.level + "  ›");
       }
       drawSheet();
     } else if ("pet".equals(screen) || "catalog".equals(screen) || "draw".equals(screen)) {
@@ -267,7 +269,7 @@ public final class MainActivity extends FieldPages
     exitDeadline = 0;
     if ("rank".equals(next)) store.forgetRanking();
     if ("home".equals(screen)) { promptSensor = 0; invitation = null; }
-    history.push(screen);
+    if (!(isSecondaryTab(screen) && isSecondaryTab(next))) history.push(screen);
     screen = next;
     expanded = false;
     render();
@@ -284,6 +286,7 @@ public final class MainActivity extends FieldPages
   @Override
   void openHome() {
     history.clear();
+    sensorPanelOpen = false;
     screen = "home";
     expanded = false;
     render();
@@ -296,6 +299,10 @@ public final class MainActivity extends FieldPages
       return;
     }
     if ("home".equals(screen)) {
+      if (sensorPanelOpen) {
+        closeSensorPanel();
+        return;
+      }
       long now = SystemClock.elapsedRealtime();
       if (now < exitDeadline) {
         finishAndRemoveTask();
@@ -375,6 +382,7 @@ public final class MainActivity extends FieldPages
     }
     weighted(top, txt(title, 20, ink, true));
     if (preview()) smallTag(top, "테스트 모드");
+    if (isSecondaryTab(screen)) bindBottomNavigation();
   }
 
   private void home() {
@@ -390,13 +398,11 @@ public final class MainActivity extends FieldPages
     legend = findViewById(R.id.legend);
     sheet = findViewById(R.id.sheet);
     UserState user = store.state();
-    LinearLayout head = findViewById(R.id.home_header), title = column();
-    weighted(head, title);
+    LinearLayout title = findViewById(R.id.home_header);
     eyebrow(title, preview() ? "테스트 모드 · 12:50 예시 위치" : "C.E.T.   /   충북대학교");
     gap(title, 2);
     add(title, txt("개신캠퍼스 탐사", 23, ink, true));
-    homePetButton = button("내 펫  Lv." + user.pet.level + "  ›", false, () -> go("pet"));
-    head.addView(homePetButton);
+    bindBottomNavigation();
     LinearLayout zoom = findViewById(R.id.zoom);
     map = new CampusMap(mapHost, mapState, following, user.pet, store.markers(), store.selected(),
         store.petEnvironment(), this::selectSensor, this::toggleBubble, () -> {
@@ -519,14 +525,48 @@ public final class MainActivity extends FieldPages
   }
 
   private void toggleBubble() {
+    if (!sensorPanelOpen) return;
     store.device.edit().putBoolean("bubble", !flag("bubble", true)).apply();
     drawSheet();
   }
 
   void selectSensor(int n) {
+    sensorPanelOpen = true;
+    exitDeadline = 0;
     store.select(n);
     if (map != null) map.select(n, store.petEnvironment());
     drawSheet();
+  }
+
+  private static boolean isSecondaryTab(String page) {
+    return "scan".equals(page) || "pet".equals(page);
+  }
+
+  private void bindBottomNavigation() {
+    LinearLayout navigation = findViewById(R.id.home_navigation);
+    navigation.setVisibility(View.VISIBLE);
+    addNavigationAction(navigation, "홈", R.drawable.ic_home,
+        "home".equals(screen) ? this::closeSensorPanel : this::openHome);
+    gap(navigation, 6);
+    addNavigationAction(navigation, "센서", R.drawable.ic_sensor, () -> go("scan"))
+        .setContentDescription("센서 수집 열기");
+    gap(navigation, 6);
+    addNavigationAction(navigation, "펫", R.drawable.ic_pet, () -> go("pet"));
+  }
+
+  private TextView addNavigationAction(LinearLayout navigation, String label, int icon, Runnable action) {
+    TextView item = button(label, false, action);
+    item.setCompoundDrawablesWithIntrinsicBounds(0, icon, 0, 0);
+    item.setCompoundDrawablePadding(dp(2));
+    weighted(navigation, item);
+    return item;
+  }
+
+  private void closeSensorPanel() {
+    if (sensorPanelOpen) {
+      sensorPanelOpen = false;
+      drawSheet();
+    }
   }
 
   private void buildMenu() {
@@ -552,6 +592,10 @@ public final class MainActivity extends FieldPages
     int[] icons = {R.drawable.book, R.drawable.star, R.drawable.chat, android.R.drawable.checkbox_on_background, R.drawable.sliders};
     LinearLayout panel = column();
     pad(panel, 5, 5);
+    add(panel, button("지점 선택", false, () -> {
+      menuPopup.dismiss();
+      chooseSite();
+    }));
     for (int i = 0; i < names.length; i++) {
       final String dest = pages[i];
       TextView item =
@@ -594,11 +638,12 @@ public final class MainActivity extends FieldPages
     String reading = rx.sensorNo == 0 ? "아직 수신한 기록이 없어요"
         : rx.siteName + " · " + time(rx.tempMeasuredAt) + " 수신";
     readingFallback = null;
-    if (!preview() && flag("bubble", true)) {
+    boolean showBubble = sensorPanelOpen && flag("bubble", true);
+    if (!preview() && showBubble) {
       readingFallback = smallTag(legend, reading);
       readingFallback.setVisibility(lastFix == null ? View.VISIBLE : View.GONE);
     }
-    if (map != null) map.bubble(flag("bubble", true) ? reading : null,
+    if (map != null) map.bubble(showBubble ? reading : null,
         value(rx.temperatureC, "°C") + "  /  " + value(rx.humidityRh, "%"));
     mapNotice.removeAllViews();
     if (preview()) {
@@ -637,6 +682,8 @@ public final class MainActivity extends FieldPages
       }
     }
     sheet.removeAllViews();
+    findViewById(R.id.sensor_panel).setVisibility(sensorPanelOpen ? View.VISIBLE : View.GONE);
+    if (!sensorPanelOpen) return;
     LinearLayout line = row();
     add(sheet, line);
     LinearLayout title = column();
@@ -679,8 +726,6 @@ public final class MainActivity extends FieldPages
     metric(metrics, "온도", value(e.temperatureC, "°C"), e.tempMeasuredAt);
     gap(metrics, 7);
     metric(metrics, "습도", value(e.humidityRh, "%"), e.humidityMeasuredAt);
-    gap(sheet, 8);
-    add(sheet, button(scanning() ? "수집 진행 상황 보기" : "센서 수집 열기", true, () -> go("scan")));
   }
 
   private void metric(LinearLayout parent, String title, String val, Instant at) {

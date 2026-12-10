@@ -24,6 +24,7 @@ import com.google.android.material.appbar.MaterialToolbar;
 import com.google.android.material.materialswitch.MaterialSwitch;
 import com.opensrc.cet.AppServices;
 import com.opensrc.cet.R;
+import com.opensrc.cet.SystemBars;
 import com.opensrc.cet.analysis.SiteAggregator.SiteSlot;
 import com.opensrc.cet.analysis.SiteAggregator.Status;
 import com.opensrc.cet.data.AnalysisInputs;
@@ -85,6 +86,7 @@ public class SiteResultsActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
         setContentView(R.layout.activity_site_results);
+        SystemBars.hideStatusBar(getWindow());
         View root = findViewById(R.id.results_root);
         ViewCompat.setOnApplyWindowInsetsListener(root, (v, insets) -> {
             Insets bars = insets.getInsets(WindowInsetsCompat.Type.systemBars());
