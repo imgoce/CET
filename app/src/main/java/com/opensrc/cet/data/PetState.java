@@ -14,7 +14,7 @@ public final class PetState {
     public final PetStage stage;
     /** 성공한 뽑기 횟수 */
     public final long drawCount;
-    /** 다음 뽑기 비용 = 24 + drawCount */
+    /** 다음 뽑기 비용 = 50 + drawCount */
     public final long nextDrawCost;
     /** 보유 장식 코드 ({@link Costumes}) */
     public final List<String> ownedCostumes;

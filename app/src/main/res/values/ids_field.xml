@@ -1,0 +1,20 @@
+<resources>
+  <item type="id" name="nickname_field"/>
+  <item type="id" name="memo_field"/>
+  <item type="id" name="feedback_reward"/>
+  <item type="id" name="feedback_photo_preview"/>
+  <item type="id" name="feedback_message"/>
+  <item type="id" name="feedback_submit"/>
+  <item type="id" name="temp_cold"/>
+  <item type="id" name="temp_ok"/>
+  <item type="id" name="temp_hot"/>
+  <item type="id" name="humidity_dry"/>
+  <item type="id" name="humidity_ok"/>
+  <item type="id" name="humidity_high"/>
+  <item type="id" name="issue_none"/>
+  <item type="id" name="issue_shade"/>
+  <item type="id" name="issue_wind"/>
+  <item type="id" name="issue_odor"/>
+  <item type="id" name="issue_seat"/>
+  <item type="id" name="issue_other"/>
+</resources>
