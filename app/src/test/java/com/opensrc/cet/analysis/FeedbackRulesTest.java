@@ -16,7 +16,7 @@ import static org.junit.Assert.*;
 
 /**
  * 계약 v1.5.1-r4 §09: 같은 학생·수집일·센서·3시간대의 유효 근거가 1건 이상이면 제출할 수 있다 (r3 의 30건 기준 폐지).
- * 10분 제한·하루 3건 제한은 없고, 하루 한도는 피드백 먹이 60개에만 적용된다.
+ * 10분 제한·하루 3건 제한·하루 먹이 상한이 없다 (r6.2: 글마다 20개, 사진 한 장이면 30개).
  */
 public class FeedbackRulesTest {
     /** 2026-11-24 00:00 KST */
@@ -38,7 +38,7 @@ public class FeedbackRulesTest {
         assertTrue(result.accepted());
         assertNull(result.errorCode);
         assertEquals(" 메모 ", result.normalizedMemo);
-        assertEquals(12, result.awardedFood());
+        assertEquals(20, result.awardedFood());
     }
 
     @Test
@@ -56,7 +56,7 @@ public class FeedbackRulesTest {
         rows.add(new Record(USER, true, true, at(20, 59), SENSOR));                      // 첫 유효 근거
         FeedbackRules.Decision first = submitWith(FeedbackRules.evidenceIds(USER, SENSOR, DAY, SLOT, rows).size());
         assertTrue(first.accepted());
-        assertEquals(3, first.awardedFood());
+        assertEquals(20, first.awardedFood());
     }
 
     @Test
@@ -76,24 +76,20 @@ public class FeedbackRulesTest {
         assertEquals(NOT_ELIGIBLE, FeedbackRules.evaluateSlot(SENSOR, DAY, SLOT, 0, true, false, 0, IN_DAY).errorCode);
         assertTrue(submitWith(1).accepted());
         assertTrue(submitWith(ENOUGH - 1).accepted());
-        assertEquals(11, submitWith(ENOUGH - 1).awardedFood());
+        assertEquals(20, submitWith(ENOUGH - 1).awardedFood());
         assertTrue(submitWith(ENOUGH).accepted());
     }
 
     @Test
-    public void r4BaseFoodTableAndPhotoBonus() {
+    public void r62FlatFoodAndPhotoBonus() {
         int[] evidence = {1, 10, 20, 29, 30, 59, 60, 89, 90, 500};
-        int[] food = {3, 6, 9, 11, 12, 12, 15, 15, 18, 18};
-        for (int i = 0; i < evidence.length; i++) {
-            assertEquals("근거 " + evidence[i], food[i], submitWith(evidence[i]).awardedFood());
-            assertEquals("근거 " + evidence[i] + " + 사진", food[i] + 2,
-                    FeedbackRules.evaluateSlot(SENSOR, DAY, SLOT, evidence[i], true, false, 0, IN_DAY).awardedFood());
+        for (int e : evidence) {
+            assertEquals("근거 " + e, 20, submitWith(e).awardedFood());
+            assertEquals("근거 " + e + " + 사진", 30,
+                    FeedbackRules.evaluateSlot(SENSOR, DAY, SLOT, e, true, false, 0, IN_DAY).awardedFood());
         }
-        // 하루 60개 상한: 59개 받은 뒤 사진 글 → 1개, 60개 뒤 → 0개지만 글은 받아들인다
-        assertEquals(1, FeedbackRules.evaluateSlot(SENSOR, DAY, SLOT, 1, true, false, 59, IN_DAY).awardedFood());
-        FeedbackRules.Decision full = FeedbackRules.evaluateSlot(SENSOR, DAY, SLOT, 1, true, false, 60, IN_DAY);
-        assertTrue(full.accepted());
-        assertEquals(0, full.awardedFood());
+        // 하루 상한 없음: 이미 많이 받았어도 전액
+        assertEquals(30, FeedbackRules.evaluateSlot(SENSOR, DAY, SLOT, 1, true, false, 500, IN_DAY).awardedFood());
     }
 
     @Test
@@ -117,15 +113,13 @@ public class FeedbackRulesTest {
     }
 
     @Test
-    public void noDailySubmissionLimitOnlyDailyFoodCap() {
-        // 하루 몇 건이든 제출은 된다. 먹이만 하루 60개 한도
-        assertEquals(12, evaluate(ENOUGH, false, 48, IN_DAY, "OK", "OK", NONE, null).awardedFood());
-        assertEquals(6, evaluate(ENOUGH, false, 54, IN_DAY, "OK", "OK", NONE, null).awardedFood());
-        FeedbackRules.Decision capped = evaluate(ENOUGH, false, 60, IN_DAY, "OK", "OK", NONE, null);
-        assertTrue(capped.accepted());
-        assertEquals(0, capped.awardedFood());
-        assertEquals(15, evaluate(60, false, 0, IN_DAY, "OK", "OK", NONE, null).awardedFood());
-        assertEquals(18, evaluate(90, false, 0, IN_DAY, "OK", "OK", NONE, null).awardedFood());
+    public void noDailySubmissionOrFoodLimit() {
+        // 하루 몇 건이든 제출되고, 글마다 전액 지급 (5곳 × 20 = 100)
+        int total = 0;
+        for (int i = 0; i < 5; i++) total += evaluate(1, false, 20 * i, IN_DAY, "OK", "OK", NONE, null).awardedFood();
+        assertEquals(100, total);
+        assertEquals(20, evaluate(ENOUGH, false, 60, IN_DAY, "OK", "OK", NONE, null).awardedFood());
+        assertEquals(20, evaluate(90, false, 0, IN_DAY, "OK", "OK", NONE, null).awardedFood());
     }
 
     @Test
