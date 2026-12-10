@@ -193,6 +193,30 @@ public class SupabaseTeamDbTest {
         assertNull(r.data.tempMeasuredAt);
         assertEquals(Integer.valueOf(715), r.data.eco2Ppm);
         assertEquals(Instant.parse("2026-11-25T03:00:20Z"), r.data.eco2MeasuredAt);
+        assertNull(r.data.co2Ppm);
+        assertNull(r.data.aqi);
+        assertNull(r.data.tvocPpb);
+        assertNull(r.data.lastObservedAt);
+    }
+
+    @Test
+    public void siteEnvironment_상세_관측값을_읽는다() {
+        http.response = new HttpTransport.Response(200, "{\"sensorNo\":7,\"siteName\":\"sensor 07\","
+                + "\"humidityRh\":70,\"aqi\":0,\"tvocPpb\":200,\"eco2Ppm\":715,"
+                + "\"lastObservedAt\":\"2026-12-11T03:49:00Z\"}");
+        TeamDbResult<SiteEnvironment> course = await(cb -> db(false).getSiteEnvironment(7, cb));
+        assertTrue(course.ok);
+        assertEquals(Double.valueOf(70), course.data.humidityRh);
+        assertEquals(Integer.valueOf(0), course.data.aqi);
+        assertEquals(Integer.valueOf(200), course.data.tvocPpb);
+        assertEquals(Integer.valueOf(715), course.data.eco2Ppm);
+        assertEquals(Instant.parse("2026-12-11T03:49:00Z"), course.data.lastObservedAt);
+
+        http.response = new HttpTransport.Response(200, "{\"sensorNo\":1,\"siteName\":\"sensor 01\",\"co2Ppm\":810}");
+        TeamDbResult<SiteEnvironment> lab = await(cb -> db(false).getSiteEnvironment(1, cb));
+        assertTrue(lab.ok);
+        assertEquals(Integer.valueOf(810), lab.data.co2Ppm);
+        assertNull(lab.data.eco2Ppm);
     }
 
     @Test
@@ -236,6 +260,64 @@ public class SupabaseTeamDbTest {
         assertEquals(30, r.data.pet.nextDrawCost);
         assertEquals(1, r.data.pet.stars("STAR"));
         assertEquals(0, r.data.pet.stars("SPROUT")); // 성급 기록이 없으면 0성
+    }
+
+    @Test
+    public void drawCostumeBundle_서버의_결과_순서를_유지한다() throws Exception {
+        org.json.JSONArray drops = new org.json.JSONArray();
+        for (int i = 0; i < 11; i++) {
+            drops.put(new JSONObject().put("drawnCostume", i == 10 ? "CHEF" : "STAR")
+                    .put("rarity", i == 10 ? "R" : "SSR").put("starsAfter", i == 10 ? 0 : 1));
+        }
+        JSONObject pet = new JSONObject("{\"level\":16,\"stage\":\"ADULT\",\"progress\":0,"
+                + "\"drawCount\":11,\"foodBalance\":72,\"nextDrawCost\":30,\"ownedCostumes\":[\"STAR\",\"CHEF\"]}");
+        http.response = new HttpTransport.Response(200, new JSONObject().put("pet", pet)
+                .put("draws", drops).put("spentFood", 300).put("replayed", true).toString());
+
+        UUID request = UUID.randomUUID();
+        TeamDbResult<com.opensrc.cet.data.DrawResult> r =
+                await(cb -> db(false).drawCostumeBundle(UUID.randomUUID(), request, cb));
+
+        assertTrue(http.url.endsWith("/rest/v1/rpc/draw_costume_bundle"));
+        assertEquals(request.toString(), new JSONObject(http.body).getString("p_request_id"));
+        assertTrue(r.ok);
+        assertEquals(300, r.data.spentFood);
+        assertEquals(72, r.data.pet.foodBalance);
+        assertEquals(11, r.data.drops.size());
+        assertEquals("STAR", r.data.drops.get(0).costume);
+        assertEquals("CHEF", r.data.drops.get(10).costume);
+        assertTrue(r.data.replayed);
+    }
+
+    @Test
+    public void feedbackFeed_전체와_자정_시간대를_구분하고_페이지를_이어서_요청한다() throws Exception {
+        http.response = new HttpTransport.Response(200, "{\"hasMore\":true,\"posts\":[{"
+                + "\"sensorNo\":7,\"siteName\":\"sensor 07\",\"collectionDate\":\"2026-12-11\","
+                + "\"slotStartHour\":0,\"submittedAt\":\"2026-12-10T16:00:00Z\","
+                + "\"feedbackId\":\"10000000-0000-4000-8000-000000000005\","
+                + "\"evidenceCount\":1,\"feltTemp\":\"OK\",\"feltHumidity\":\"HUMID\","
+                + "\"issues\":[\"NO_SEAT\"],\"memo\":\"쉼터가 부족해요\",\"photoKey\":\"example/photo.jpg\"}]}");
+        TeamDbResult<com.opensrc.cet.data.FeedbackFeed> first =
+                await(cb -> db(false).getFeedbackFeed(null, null, false, null, cb));
+        JSONObject initial = new JSONObject(http.body);
+        assertTrue(initial.isNull("p_sensor_no"));
+        assertTrue(initial.isNull("p_slot_start_hour"));
+        assertTrue(initial.isNull("p_after_id"));
+        assertTrue(http.url.endsWith("/rest/v1/rpc/get_feedback_feed"));
+        assertTrue(first.ok);
+        assertTrue(first.data.hasMore);
+        com.opensrc.cet.data.FeedbackFeed.Entry last = first.data.posts.get(0);
+        assertTrue(last.post.photoUrl.endsWith("/example/photo.jpg"));
+
+        await((TeamDb.Callback<com.opensrc.cet.data.FeedbackFeed> cb) ->
+                db(false).getFeedbackFeed(7, 0, true, last, cb));
+        JSONObject next = new JSONObject(http.body);
+        assertEquals(7, next.getInt("p_sensor_no"));
+        assertEquals(0, next.getInt("p_slot_start_hour"));
+        assertTrue(next.getBoolean("p_ascending"));
+        assertEquals("2026-12-11", next.getString("p_after_date"));
+        assertEquals(0, next.getInt("p_after_hour"));
+        assertEquals(last.post.feedbackId.toString(), next.getString("p_after_id"));
     }
 
     // ── v1.5.1-r3 §09·§12 피드백 ──────────────────────────────────

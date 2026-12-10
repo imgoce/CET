@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="results_blush">#F8E8EF</color>
+    <color name="results_candidate_text">#912346</color>
+    <color name="results_neutral">#F0EAEE</color>
+    <color name="results_teal">#286B68</color>
+    <color name="results_teal_tint">#E4F0ED</color>
+
+    <style name="Theme.CET.Results" parent="Theme.Material3.Light.NoActionBar">
+        <item name="colorPrimary">@color/cbnu_primary</item>
+        <item name="colorOnPrimary">@android:color/white</item>
+        <item name="colorPrimaryContainer">@color/results_blush</item>
+        <item name="colorOnPrimaryContainer">@color/results_candidate_text</item>
+        <item name="colorSecondaryContainer">@color/results_blush</item>
+        <item name="colorOnSecondaryContainer">@color/results_candidate_text</item>
+        <item name="colorSurface">@color/cbnu_paper</item>
+        <item name="colorSurfaceContainer">@color/cbnu_paper</item>
+        <item name="colorSurfaceContainerHighest">@color/results_neutral</item>
+        <item name="colorOnSurface">@color/cbnu_ink</item>
+        <item name="colorOnSurfaceVariant">@color/cbnu_muted</item>
+        <item name="colorOutline">@color/cbnu_line</item>
+        <item name="colorOutlineVariant">@color/cbnu_line</item>
+        <item name="colorError">@color/cbnu_error</item>
+        <item name="android:windowBackground">@color/cbnu_paper</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="bottomSheetDialogTheme">@style/ThemeOverlay.CET.ResultsSheet</item>
+    </style>
+
+    <style name="ThemeOverlay.CET.ResultsSheet" parent="ThemeOverlay.Material3.BottomSheetDialog">
+        <item name="bottomSheetStyle">@style/Widget.CET.ResultsSheet</item>
+    </style>
+
+    <style name="Widget.CET.ResultsSheet" parent="Widget.Material3.BottomSheet.Modal">
+        <item name="backgroundTint">@color/cbnu_paper</item>
+    </style>
+</resources>

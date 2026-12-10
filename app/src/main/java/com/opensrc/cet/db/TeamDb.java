@@ -11,6 +11,7 @@ import com.opensrc.cet.data.FeedbackInput;
 import com.opensrc.cet.data.FeedbackResult;
 import com.opensrc.cet.data.FeedbackSlots;
 import com.opensrc.cet.data.FeedbackBoard;
+import com.opensrc.cet.data.FeedbackFeed;
 import com.opensrc.cet.data.FieldQuests;
 import com.opensrc.cet.data.QuestPrompt;
 import com.opensrc.cet.data.Ranking;
@@ -94,6 +95,9 @@ public interface TeamDb {
     void getFeedbackBoard(int sensorNo, int slotStartHour, LocalDate collectionDate,
                           Callback<FeedbackBoard> callback);
 
+    void getFeedbackFeed(Integer sensorNo, Integer slotStartHour, boolean ascending,
+                         FeedbackFeed.Entry after, Callback<FeedbackFeed> callback);
+
     /** 현장 의뢰 목록 (§12). 오늘(KST) 응답 0~9건인 센서·시간대. 실패: DB_UNAVAILABLE */
     void getFieldQuests(Callback<FieldQuests> callback);
 
@@ -111,6 +115,8 @@ public interface TeamDb {
 
     /** 장식 뽑기. 실패: LEVEL_LOCKED, ALL_OWNED, INSUFFICIENT_FOOD */
     void drawCostume(UUID userId, UUID requestId, Callback<DrawResult> callback);
+
+    void drawCostumeBundle(UUID userId, UUID requestId, Callback<DrawResult> callback);
 
     /** 장식 착용. costume == null 이면 벗기기. 실패: NOT_OWNED */
     void equipCostume(UUID userId, UUID requestId, String costume, Callback<EquipResult> callback);

@@ -1,5 +1,6 @@
 <resources>
   <item type="id" name="nickname_field"/>
+  <item type="id" name="pet_nickname_field"/>
   <item type="id" name="memo_field"/>
   <item type="id" name="feedback_reward"/>
   <item type="id" name="feedback_photo_preview"/>

@@ -63,6 +63,7 @@
         <!-- ② 이승찬: 환경 개선 결과 -->
         <activity
             android:name=".results.SiteResultsActivity"
+            android:theme="@style/Theme.CET.Results"
             android:exported="false" />
     </application>
 

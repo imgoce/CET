@@ -1,6 +1,7 @@
 package com.opensrc.cet.results;
 
 import android.content.Context;
+import android.graphics.Typeface;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.LayoutInflater;
@@ -32,6 +33,7 @@ final class SiteDetailSheet {
 
         ((TextView) view.findViewById(R.id.detail_title)).setText(SiteResultsActivity.siteTitle(group.sensorNo));
         ((TextView) view.findViewById(R.id.detail_period)).setText(ResultText.period(asOfDate));
+        view.findViewById(R.id.detail_close).setOnClickListener(v -> dialog.dismiss());
         fillTable(context, view.findViewById(R.id.detail_table), group);
         ((SlotChartView) view.findViewById(R.id.detail_chart)).setModel(SlotChartModel.of(group.slots));
 
@@ -46,6 +48,7 @@ final class SiteDetailSheet {
     private static void fillTable(Context context, TableLayout table, SiteResults.SiteGroup group) {
         table.removeAllViews();
         TableRow header = new TableRow(context);
+        header.setBackgroundColor(context.getColor(R.color.results_blush));
         header.addView(cell(context, "", true, Gravity.START));
         for (SiteSlot<Issue> slot : group.slots) {
             header.addView(cell(context, ResultText.slot(slot.slotStartHour), true, Gravity.CENTER));
@@ -67,9 +70,14 @@ final class SiteDetailSheet {
     private static void addRow(Context context, TableLayout table, String label,
                                SiteResults.SiteGroup group, Row row) {
         TableRow tableRow = new TableRow(context);
+        if (row.ordinal() % 2 == 0) {
+            tableRow.setBackgroundColor(context.getColor(R.color.cbnu_paper));
+        }
         tableRow.addView(cell(context, label, true, Gravity.START));
         for (SiteSlot<Issue> slot : group.slots) {
-            tableRow.addView(cell(context, value(slot, row), false, Gravity.CENTER));
+            TextView value = cell(context, value(slot, row), row == Row.STATUS, Gravity.CENTER);
+            if (row == Row.STATUS) SiteResultsActivity.styleStatus(value, slot.status);
+            tableRow.addView(value);
         }
         table.addView(tableRow);
     }
@@ -100,18 +108,16 @@ final class SiteDetailSheet {
         TextView tv = new TextView(context);
         tv.setText(text);
         tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        tv.setTextColor(context.getColor(bold ? R.color.cbnu_ink : R.color.cbnu_muted));
         tv.setGravity(gravity);
-        int h = dp(context, 4);
-        int v = dp(context, 6);
+        tv.setMinWidth(SiteResultsActivity.dp(context, 90));
+        int h = SiteResultsActivity.dp(context, 6);
+        int v = SiteResultsActivity.dp(context, 7);
         tv.setPadding(h, v, h, v);
         if (bold) {
-            tv.setTypeface(tv.getTypeface(), android.graphics.Typeface.BOLD);
+            tv.setTypeface(tv.getTypeface(), Typeface.BOLD);
         }
         return tv;
     }
 
-    private static int dp(Context context, float value) {
-        return (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, value,
-                context.getResources().getDisplayMetrics());
-    }
 }

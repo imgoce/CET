@@ -13,6 +13,7 @@ import com.opensrc.cet.data.FeedbackRow;
 import com.opensrc.cet.data.FeedbackSlot;
 import com.opensrc.cet.data.FeedbackSlots;
 import com.opensrc.cet.data.FeedbackBoard;
+import com.opensrc.cet.data.FeedbackFeed;
 import com.opensrc.cet.data.BoardDay;
 import com.opensrc.cet.data.BoardPost;
 import com.opensrc.cet.data.FieldQuests;
@@ -219,7 +220,11 @@ final class TeamDbJson {
                 optDouble(o, "humidityRh"),
                 optInstant(o, "humidityMeasuredAt"),
                 optInt(o, "eco2Ppm"),
-                optInstant(o, "eco2MeasuredAt"));
+                optInstant(o, "eco2MeasuredAt"),
+                optInt(o, "co2Ppm"),
+                optInt(o, "aqi"),
+                optInt(o, "tvocPpb"),
+                optInstant(o, "lastObservedAt"));
     }
 
     static ShadowSites shadowSites(JSONObject o) throws JSONException {
@@ -301,26 +306,35 @@ final class TeamDbJson {
             List<BoardPost> posts = new ArrayList<>();
             JSONArray p = day.getJSONArray("posts");
             for (int j = 0; j < p.length(); j++) {
-                JSONObject post = p.getJSONObject(j);
-                List<Issue> issues = new ArrayList<>();
-                JSONArray arr = post.getJSONArray("issues");
-                for (int k = 0; k < arr.length(); k++) {
-                    issues.add(Issue.valueOf(arr.getString(k)));
-                }
-                posts.add(new BoardPost(
-                        UUID.fromString(post.getString("feedbackId")),
-                        instant(post.getString("submittedAt")),
-                        post.getInt("evidenceCount"),
-                        FeltTemp.valueOf(post.getString("feltTemp")),
-                        FeltHumidity.valueOf(post.getString("feltHumidity")),
-                        issues,
-                        optString(post, "memo"),
-                        photoUrl(post, photoBaseUrl)));
+                posts.add(boardPost(p.getJSONObject(j), photoBaseUrl));
             }
             days.add(new BoardDay(LocalDate.parse(day.getString("collectionDate")), posts));
         }
         return new FeedbackBoard(LocalDate.parse(o.getString("asOfDate")), o.getString("siteName"),
                 days, analysisInputs(o.getJSONObject("analysis")));
+    }
+
+    static FeedbackFeed feedbackFeed(JSONObject o, String photoBaseUrl) throws JSONException {
+        JSONArray rows = o.getJSONArray("posts");
+        List<FeedbackFeed.Entry> posts = new ArrayList<>();
+        for (int i = 0; i < rows.length(); i++) {
+            JSONObject row = rows.getJSONObject(i);
+            posts.add(new FeedbackFeed.Entry(row.getInt("sensorNo"), row.getString("siteName"),
+                    LocalDate.parse(row.getString("collectionDate")), row.getInt("slotStartHour"),
+                    boardPost(row, photoBaseUrl)));
+        }
+        return new FeedbackFeed(posts, o.getBoolean("hasMore"));
+    }
+
+    private static BoardPost boardPost(JSONObject post, String photoBaseUrl) throws JSONException {
+        List<Issue> issues = new ArrayList<>();
+        JSONArray arr = post.getJSONArray("issues");
+        for (int i = 0; i < arr.length(); i++) issues.add(Issue.valueOf(arr.getString(i)));
+        return new BoardPost(UUID.fromString(post.getString("feedbackId")),
+                instant(post.getString("submittedAt")), post.getInt("evidenceCount"),
+                FeltTemp.valueOf(post.getString("feltTemp")),
+                FeltHumidity.valueOf(post.getString("feltHumidity")), issues,
+                optString(post, "memo"), photoUrl(post, photoBaseUrl));
     }
 
     private static String photoUrl(JSONObject post, String photoBaseUrl) throws JSONException {
@@ -351,6 +365,21 @@ final class TeamDbJson {
         String code = o.getString("drawnCostume");
         return new DrawResult(pet, code, optString(o, "rarity"),
                 o.has("starsAfter") ? o.getInt("starsAfter") : pet.stars(code),
+                o.getLong("spentFood"), o.getBoolean("replayed"));
+    }
+
+    static DrawResult drawBundleResult(JSONObject o) throws JSONException {
+        JSONArray rows = o.getJSONArray("draws");
+        if (rows.length() != com.opensrc.cet.pet.PetCostumes.BUNDLE_DRAWS) {
+            throw new JSONException("Expected 11 skin draw results");
+        }
+        List<DrawResult.Drop> drops = new ArrayList<>();
+        for (int i = 0; i < rows.length(); i++) {
+            JSONObject row = rows.getJSONObject(i);
+            drops.add(new DrawResult.Drop(row.getString("drawnCostume"), row.getString("rarity"),
+                    row.getInt("starsAfter")));
+        }
+        return new DrawResult(petState(o.getJSONObject("pet")), drops,
                 o.getLong("spentFood"), o.getBoolean("replayed"));
     }
 

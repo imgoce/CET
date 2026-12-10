@@ -10,16 +10,13 @@ import android.view.View;
 
 import androidx.annotation.Nullable;
 
-import com.google.android.material.color.MaterialColors;
+import com.opensrc.cet.R;
 
 /**
  * 시간대별 그래프 (AG-6). 막대 = 불편 비율(왼쪽 축 0~100%), 점·선 = 온도 중앙값(오른쪽 축).
  * 값이 없는 시간대는 비워 두고 "--"만 적는다. 좌표와 라벨은 {@link SlotChartModel}이 만든다.
  */
 public final class SlotChartView extends View {
-
-    static final int COLOR_RATE = 0xFFEF6C00;
-    static final int COLOR_TEMP = 0xFF1E6FD9;
 
     private final Paint barPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint linePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -42,28 +39,30 @@ public final class SlotChartView extends View {
 
     public SlotChartView(Context context, @Nullable AttributeSet attrs, int defStyleAttr) {
         super(context, attrs, defStyleAttr);
-        int onSurface = MaterialColors.getColor(this, com.google.android.material.R.attr.colorOnSurfaceVariant);
-        int outline = MaterialColors.getColor(this, com.google.android.material.R.attr.colorOutlineVariant);
+        int onSurface = context.getColor(R.color.cbnu_muted);
+        int outline = context.getColor(R.color.cbnu_line);
+        int rate = context.getColor(R.color.cbnu_primary);
+        int temperature = context.getColor(R.color.results_teal);
 
         barPaint.setStyle(Paint.Style.FILL);
-        barPaint.setColor(COLOR_RATE);
+        barPaint.setColor(rate);
         barPaint.setAlpha(200);
         linePaint.setStyle(Paint.Style.STROKE);
-        linePaint.setColor(COLOR_TEMP);
+        linePaint.setColor(temperature);
         linePaint.setStrokeWidth(dp(2));
         pointPaint.setStyle(Paint.Style.FILL);
-        pointPaint.setColor(COLOR_TEMP);
+        pointPaint.setColor(temperature);
         gridPaint.setStyle(Paint.Style.STROKE);
         gridPaint.setColor(outline);
         gridPaint.setStrokeWidth(dp(1));
 
         axisTextPaint.setColor(onSurface);
         axisTextPaint.setTextSize(sp(11));
-        rateTextPaint.setColor(COLOR_RATE);
+        rateTextPaint.setColor(context.getColor(R.color.results_candidate_text));
         rateTextPaint.setTextSize(sp(11));
         rateTextPaint.setTextAlign(Paint.Align.CENTER);
         rateTextPaint.setFakeBoldText(true);
-        tempTextPaint.setColor(COLOR_TEMP);
+        tempTextPaint.setColor(temperature);
         tempTextPaint.setTextSize(sp(11));
         tempTextPaint.setTextAlign(Paint.Align.CENTER);
         tempTextPaint.setFakeBoldText(true);
@@ -90,14 +89,14 @@ public final class SlotChartView extends View {
         }
         float w = getWidth();
         float h = getHeight();
-        float legendBottom = dp(16);
+        float legendBottom = dp(24);
         float left = dp(40);
         float right = w - dp(44);
         float top = legendBottom + dp(22);
         float bottom = h - dp(26);
         float plotH = bottom - top;
 
-        drawLegend(canvas, left);
+        drawLegend(canvas, dp(16));
 
         // 왼쪽 축: 불편 비율 0·50·100%
         axisTextPaint.setTextAlign(Paint.Align.RIGHT);
@@ -115,6 +114,7 @@ public final class SlotChartView extends View {
 
         int n = model.points.size();
         float slotW = (right - left) / n;
+        boolean compact = slotW < axisTextPaint.measureText(model.points.get(0).slotLabel) + dp(4);
         float barW = slotW * 0.34f;
         float[] px = new float[n];
         float[] py = new float[n];
@@ -126,13 +126,13 @@ public final class SlotChartView extends View {
             px[i] = cx + slotW * 0.2f;
 
             axisTextPaint.setTextAlign(Paint.Align.CENTER);
-            canvas.drawText(p.slotLabel, cx, h - dp(8), axisTextPaint);
+            canvas.drawText(compact ? p.slotStartHour + "시" : p.slotLabel, cx, h - dp(8), axisTextPaint);
 
             if (p.rateFraction != null) {
                 float barTop = bottom - (float) (plotH * p.rateFraction);
                 rect.set(barCx - barW / 2f, barTop, barCx + barW / 2f, bottom);
-                canvas.drawRect(rect, barPaint);
-                canvas.drawText(p.rateLabel, barCx, barTop - dp(4), rateTextPaint);
+                canvas.drawRoundRect(rect, dp(2), dp(2), barPaint);
+                if (!compact) canvas.drawText(p.rateLabel, barCx, barTop - dp(4), rateTextPaint);
             }
             if (p.tempFraction != null) {
                 py[i] = bottom - (float) (plotH * p.tempFraction);
@@ -151,13 +151,13 @@ public final class SlotChartView extends View {
             SlotChartModel.Point p = model.points.get(i);
             if (p.tempFraction != null) {
                 canvas.drawCircle(px[i], py[i], dp(4), pointPaint);
-                canvas.drawText(p.tempLabel, px[i], py[i] - dp(8), tempTextPaint);
+                if (!compact) canvas.drawText(p.tempLabel, px[i], py[i] - dp(8), tempTextPaint);
             }
         }
     }
 
     private void drawLegend(Canvas canvas, float left) {
-        float y = dp(12);
+        float y = dp(20);
         float box = dp(10);
         rect.set(left, y - box, left + box, y);
         canvas.drawRect(rect, barPaint);

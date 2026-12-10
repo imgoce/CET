@@ -1,6 +1,11 @@
 package com.opensrc.cet;
 
 import android.app.*;
+import android.content.res.ColorStateList;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
+import android.graphics.drawable.StateListDrawable;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
@@ -8,11 +13,14 @@ import android.text.InputType;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.*;
+import com.opensrc.cet.analysis.SensorRegistry;
+import com.opensrc.cet.analysis.SiteEnvironmentRules;
 import com.opensrc.cet.data.*;
 import com.opensrc.cet.pet.*;
-import com.opensrc.cet.analysis.SiteAggregator.SiteSlot;
 import com.opensrc.cet.results.ResultText;
 import java.util.*;
 
@@ -21,10 +29,31 @@ abstract class FieldPages extends Ui {
   String rewardMessage;
   LinearLayout body;
   String screen;
-  int boardSensor = 7, boardHour = 12;
-  /** 게시판 불편 유형 필터. null 이면 전체 */
-  Issue boardIssue;
+  int boardSensor, boardHour = NO_SLOT;
+  boolean boardAscending;
   int formSensor, formHour = -1;
+  private static final long FEED_REPEAT_MS = 140;
+  private TextView petLevel, petProgress, petFood, feedButton;
+  private ProgressBar petProgressBar;
+  private LinearLayout petScene;
+  private long displayedPetLevel;
+  private TextView heldFeedButton;
+  private final Deque<PetState> pendingEvolutions = new ArrayDeque<>();
+  private AlertDialog evolutionDialog;
+  private boolean petUiResumed;
+  private boolean petRefreshDeferred;
+  private final Runnable repeatFeed = new Runnable() {
+    @Override public void run() {
+      TextView button = heldFeedButton;
+      if (button == null) return;
+      if (!button.isAttachedToWindow() || !button.hasWindowFocus() || !button.isPressed()) {
+        stopFeedRepeat();
+        finishFeedPress();
+        return;
+      }
+      if (givePetFood() && heldFeedButton == button) button.postDelayed(this, FEED_REPEAT_MS);
+    }
+  };
 
   boolean preview() { return store.review != null; }
 
@@ -74,29 +103,38 @@ abstract class FieldPages extends Ui {
     }
   }
 
-  void login() {
-    page("탐사대 접속");
-    gap(body, 12);
-    eyebrow(body, "C.E.T.    /    충북대학교");
-    gap(body, 8);
-    add(body, txt("캠퍼스 환경 펫", 32, ink, true));
-    gap(body, 6);
-    copy(body, "센서를 찾아 캠퍼스를 걷고, 수집한 기록으로 펫을 키워요.");
-    gap(body, 16);
-    body.addView(new FieldScene(this, 1, null, null), -1, dp(120));
-    gap(body, 15);
-    LinearLayout form = card(body);
-    eyebrow(form, "나의 탐사 계정");
-    gap(form, 8);
+  LinearLayout login(boolean restoringAccount) {
+    body = null;
+    setContentView(R.layout.login);
+    LinearLayout content = findViewById(R.id.login_content);
+    TextView university = txt("충북대학교", 13, primary, true);
+    university.setGravity(Gravity.CENTER);
+    add(content, university);
+    gap(content, 6);
+    TextView title = txt("C.E.T.", 36, ink, true);
+    title.setGravity(Gravity.CENTER);
+    add(content, title);
+    gap(content, 18);
+    content.addView(new FieldScene(this, 1, null, null), -1, dp(120));
+    gap(content, 15);
+    LinearLayout form = card(content);
     EditText name = new EditText(this);
     name.setId(R.id.nickname_field);
     name.setSingleLine();
     name.setHint("닉네임 2~10자");
     name.setTextSize(16);
+    name.setGravity(Gravity.CENTER);
+    name.setEnabled(!restoringAccount);
     add(form, name);
     TextView error = txt("", 13, errorColor, false);
+    error.setGravity(Gravity.CENTER);
     error.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+    error.setVisibility(View.GONE);
     add(form, error);
+    gap(form, 5);
+    TextView status = findViewById(R.id.login_status);
+    status.setText("펫 정보를 불러오는 중이에요...");
+    if (restoringAccount) status.setVisibility(View.VISIBLE);
     LinearLayout actions = row();
     add(form, actions);
     for (boolean register : new boolean[] {true, false}) {
@@ -104,28 +142,34 @@ abstract class FieldPages extends Ui {
       weighted(
           actions,
           button(
-              register ? "새로 등록" : "기존 닉네임 접속",
+              register ? "가입" : "로그인",
               register,
               () -> {
-                error.setText("접속 중…");
+                error.setVisibility(View.GONE);
+                status.setVisibility(View.VISIBLE);
                 setEnabledAll(actions, false);
                 store.enter(
                     name.getText().toString(),
                     register,
                     problem -> {
-                      if (isFinishing() || !"login".equals(screen)) return;
+                      if (isFinishing() || isDestroyed() || !"login".equals(screen)) return;
+                      status.setVisibility(View.GONE);
                       setEnabledAll(actions, true);
                       if (problem != null) {
                         error.setText(problem);
+                        error.setVisibility(View.VISIBLE);
                         return;
                       }
                       openHome();
                     });
+                if (status.isShown()) {
+                  getSystemService(InputMethodManager.class)
+                      .hideSoftInputFromWindow(name.getWindowToken(), 0);
+                }
               }));
     }
-    gap(body, 12);
-
-    copy(body, "닉네임만으로 접속해요. 닉네임을 아는 사람은 다른 기기에서도 같은 펫을 이용할 수 있어요.");
+    if (restoringAccount) setEnabledAll(actions, false);
+    return form;
   }
 
   void setEnabledAll(LinearLayout group, boolean enabled) {
@@ -144,6 +188,7 @@ abstract class FieldPages extends Ui {
 
   void pet() {
     page("내 펫");
+    petRefreshDeferred = false;
     if (rewardMessage != null) {
       TextView reward = txt(rewardMessage, 16, primary, true);
       add(body, reward);
@@ -156,38 +201,40 @@ abstract class FieldPages extends Ui {
     if (store.offline) copy(body, "오프라인 · " + store.cachedTime());
     UserState u = store.state();
     PetState p = u.pet;
-    eyebrow(body, u.nickname + "의 탐사 일지");
-    gap(body, 6);
-    add(body, txt("Lv." + p.level + "   " + stage(p.stage), 30, ink, true));
+    LinearLayout identity = row();
+    add(body, identity);
+    petLevel = txt("", 26, ink, true);
+    identity.addView(petLevel, -2, -2);
+    gap(identity, 12);
+    TextView nickname = button(store.petNickname(), false, this::editPetNickname);
+    nickname.setTextSize(22);
+    nickname.setTextColor(ink);
+    Drawable edit = getDrawable(android.R.drawable.ic_menu_edit).mutate();
+    edit.setTint(primary);
+    edit.setBounds(0, 0, dp(18), dp(18));
+    nickname.setCompoundDrawables(null, null, edit, null);
+    nickname.setCompoundDrawablePadding(dp(8));
+    nickname.setContentDescription(store.petNickname() + " · 펫 별명 변경");
+    identity.addView(nickname, -2, -2);
     gap(body, 12);
-    scene(body, p, 145);
-    gap(body, 9);
-    copy(
-        body,
-        store.lastReceived().sensorNo == 0
-            ? "아직 수신한 기록이 없어요."
-            : store.lastReceived().siteName + " · " + describeEnvironment());
+    petScene = column();
+    add(body, petScene);
+    displayedPetLevel = -1;
+    petSpeechBubble();
     heading(body, "성장 기록");
     LinearLayout c = card(body);
-    add(c, txt("다음 레벨까지   " + p.progress + " / " + (p.level + 1), 16, ink, true));
+    petProgress = txt("", 16, ink, true);
+    add(c, petProgress);
     gap(c, 6);
-    bar(c, (int) p.progress, (int) p.level + 1);
+    petProgressBar = bar(c, 0, 1);
     gap(c, 8);
-    copy(c, "보유 먹이 " + p.foodBalance + "개   ·   " + FieldStore.costumeName(p.equippedCostume));
+    petFood = txt("", 14, muted, false);
+    add(c, petFood);
     gap(c, 8);
-    int pending = preview() ? 0 : store.pendingFeeds();
-    TextView feed = button(pending > 0 ? "먹이 1개 주기 · 전송 중 " + pending : "먹이 1개 주기", true, () -> {});
-    feed.setOnClickListener(v -> {
-      // 탭마다 바로 접수 (고정 대기 없음). 잔액보다 많이 누르지 않게만 막는다.
-      if (store.state().pet.foodBalance - store.pendingFeeds() < 1) { inactive(feed); return; }
-      store.feed(this::onFed);
-      int n = store.pendingFeeds();
-      feed.setText("먹이 1개 주기 · 전송 중 " + n);
-      if (store.state().pet.foodBalance - n < 1) inactive(feed);
-    });
-    if (preview() || p.foodBalance - pending < 1) inactive(feed);
-    add(c, feed);
-    if (!preview() && pending > 0) store.resumeFeeds(this::onFed);
+    feedButton = button("먹이 1개 주기", true, this::givePetFood);
+    bindFeedHold(feedButton);
+    add(c, feedButton);
+    updatePetGrowth(p);
     heading(body, "오늘의 수집 진행도");
     int normal = store.progressIsCurrent() ? u.normalRemainder : 0;
     int shadow = store.progressIsCurrent() ? u.shadowRemainder : 0;
@@ -198,33 +245,159 @@ abstract class FieldPages extends Ui {
     add(quota, txt("음영 지역   " + shadow + " / 5", 15, ink, true));
     bar(quota, shadow, 5);
     gap(body, 12);
-    add(body, button("탐사대 랭킹", false, () -> go("rank")));
+    add(body, button("랭킹", false, () -> go("rank")));
+    if (!preview() && store.pendingFeeds() > 0) store.resumeFeeds(this::onFed);
+  }
+
+  private void updatePetGrowth(PetState pet) {
+    int pending = preview() ? 0 : store.pendingFeeds();
+    long available = Math.max(0, pet.foodBalance - pending);
+    petLevel.setText("Lv." + pet.level);
+    if (displayedPetLevel != pet.level) {
+      petScene.removeAllViews();
+      scene(petScene, pet, 145);
+      displayedPetLevel = pet.level;
+    }
+    petProgress.setText("다음 레벨까지   " + pet.progress + " / " + (pet.level + 1));
+    petProgressBar.setMax((int) pet.level + 1);
+    petProgressBar.setProgress((int) pet.progress);
+    petFood.setText("보유 먹이 " + available + "개   ·   " + FieldStore.costumeName(pet.equippedCostume));
+    feedButton.setText(pending == 0 ? "먹이 1개 주기" : "먹이 1개 주기 · 전송 중 " + pending);
+    boolean canFeed = !preview() && available > 0;
+    feedButton.setEnabled(canFeed || heldFeedButton == feedButton);
+    feedButton.setAlpha(canFeed ? 1f : .52f);
+  }
+
+  private boolean givePetFood() {
+    if (preview() || !"pet".equals(screen)
+        || store.state().pet.foodBalance <= store.pendingFeeds()) return false;
+    store.feed(this::onFed);
+    updatePetGrowth(store.state().pet);
+    return true;
+  }
+
+  private void bindFeedHold(TextView button) {
+    button.setOnLongClickListener(view -> {
+      if (button.isPressed()) {
+        heldFeedButton = button;
+        repeatFeed.run();
+      } else {
+        givePetFood();
+      }
+      return true;
+    });
+    button.setOnTouchListener((view, event) -> {
+      switch (event.getActionMasked()) {
+        case MotionEvent.ACTION_UP:
+        case MotionEvent.ACTION_CANCEL:
+          stopFeedRepeat();
+          button.post(FieldPages.this::finishFeedPress);
+          break;
+        default:
+          break;
+      }
+      return false;
+    });
+    button.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+      @Override public void onViewAttachedToWindow(View view) {}
+      @Override public void onViewDetachedFromWindow(View view) {
+        if (heldFeedButton == button) {
+          stopFeedRepeat();
+          getWindow().getDecorView().post(FieldPages.this::showPendingEvolution);
+        }
+      }
+    });
+  }
+
+  private void stopFeedRepeat() {
+    if (heldFeedButton == null) return;
+    heldFeedButton.removeCallbacks(repeatFeed);
+    heldFeedButton = null;
+  }
+
+  void refreshPetPage() {
+    if (heldFeedButton == null) {
+      render();
+    } else {
+      petRefreshDeferred = true;
+      updatePetGrowth(store.state().pet);
+    }
+  }
+
+  private void finishFeedPress() {
+    if ("pet".equals(screen) && feedButton != null && feedButton.isAttachedToWindow()) {
+      if (petRefreshDeferred) render();
+      else updatePetGrowth(store.state().pet);
+    }
+    showPendingEvolution();
+  }
+
+  @Override protected void onPause() {
+    petUiResumed = false;
+    stopFeedRepeat();
+    super.onPause();
+  }
+
+  @Override protected void onResume() {
+    super.onResume();
+    petUiResumed = true;
+    finishFeedPress();
   }
 
   /** 먹이 응답 하나. 진화는 서버가 확정한 한 건당 한 번만 컷신을 보여준다. */
   void onFed(com.opensrc.cet.data.FeedResult r, String error) {
     if (isFinishing() || isDestroyed()) return;
-    if ("pet".equals(screen)) render();
-    if (error != null) { toast(error); return; }
+    if ("pet".equals(screen)) updatePetGrowth(store.state().pet);
+    if (error != null) {
+      stopFeedRepeat();
+      toast(error);
+      finishFeedPress();
+      return;
+    }
     PetState next = r.pet;
     if (r.evolved && store.claimEvolutionCutscene(next.level)) {
-      showEvolution(next);
+      pendingEvolutions.addLast(next);
+      showPendingEvolution();
       return;
     }
     if (r.leveledUp && !r.replayed) toast("레벨 업! Lv." + next.level);
   }
 
-  private void showEvolution(PetState next) {
+  private void showPendingEvolution() {
+    if (pendingEvolutions.isEmpty() || !petUiResumed || heldFeedButton != null || evolutionDialog != null
+        || isFinishing() || isDestroyed()) return;
+    PetState next = pendingEvolutions.removeFirst();
     LinearLayout panel = column();
+    pad(panel, 18, 14);
+    AlertDialog dialog = new AlertDialog.Builder(this).setView(panel).create();
+    dialog.getWindow().setBackgroundDrawable(shape(EvolutionView.BACKGROUND_COLOR, 20, false));
+
+    TextView title = txt("진화하고 있어요…", 21, WHITE, true);
+    title.setGravity(Gravity.CENTER);
+    title.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+    add(panel, title);
+    gap(panel, 8);
+
+    TextView confirm = button("확인", true, dialog::dismiss);
+    confirm.setVisibility(View.INVISIBLE);
     EvolutionView cut = new EvolutionView(this, (int) next.level - 1, (int) next.level,
-        next.equippedCostume, next.stars(next.equippedCostume));
+        next.equippedCostume, next.stars(next.equippedCostume), () -> {
+          if (!dialog.isShowing()) return;
+          title.setText("진화했어요! · Lv." + next.level);
+          confirm.setVisibility(View.VISIBLE);
+        });
     panel.addView(cut, -1, dp(230));
-    AlertDialog dialog = new AlertDialog.Builder(this).setTitle("진화하고 있어요…").setView(panel)
-        .setPositiveButton("확인", null).create();
+    gap(panel, 8);
+    LinearLayout.LayoutParams confirmPosition = new LinearLayout.LayoutParams(-2, -2);
+    confirmPosition.gravity = Gravity.END;
+    panel.addView(confirm, confirmPosition);
+
+    evolutionDialog = dialog;
+    dialog.setOnDismissListener(ignored -> {
+      evolutionDialog = null;
+      showPendingEvolution();
+    });
     dialog.show();
-    cut.postDelayed(() -> {
-      if (dialog.isShowing()) dialog.setTitle(stage(next.stage) + "로 진화했어요! · Lv." + next.level);
-    }, EvolutionView.DURATION_MS * 6 / 10);
   }
 
   static String starText(int stars) {
@@ -237,166 +410,499 @@ abstract class FieldPages extends Ui {
     return Costumes.SSR.equals(rarity) ? 0xffd9a400 : Costumes.SR.equals(rarity) ? 0xff8a4fd8 : 0xff3d8be0;
   }
 
-  String describeEnvironment() {
-    PetEnvironment env = store.petEnvironment();
-    String act =
-        env.action == PetEnvironment.Action.COUGH ? "공기질에 반응해 기침해요"
-            : env.action == PetEnvironment.Action.SWEAT
-            ? "더워서 땀이 나요"
-            : env.action == PetEnvironment.Action.SHIVER ? "추워서 몸을 떨어요" : "편안한 모습이에요";
-    return act
-        + (env.background == PetEnvironment.Background.DROPLETS
-            ? " · 물방울 배경"
-            : env.background == PetEnvironment.Background.DESERT ? " · 건조한 배경" : " · 기본 배경");
+  private void editPetNickname() {
+    LinearLayout form = column();
+    pad(form, 24, 12);
+    add(form, txt("별명", 13, muted, false));
+    gap(form, 6);
+    EditText nickname = new EditText(this);
+    nickname.setId(R.id.pet_nickname_field);
+    nickname.setSingleLine(true);
+    nickname.setTextSize(18);
+    nickname.setHint("펫 별명");
+    nickname.setText(store.petNickname());
+    nickname.selectAll();
+    pad(nickname, 12, 8);
+    nickname.setBackground(shape(WHITE, 12, true));
+    nickname.setMinHeight(dp(48));
+    add(form, nickname);
+    gap(form, 18);
+    LinearLayout actions = row();
+    actions.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+    add(form, actions);
+    AlertDialog dialog = new AlertDialog.Builder(this).setTitle("펫 별명 변경").setView(form).create();
+    actions.addView(button("취소", false, dialog::dismiss), -2, -2);
+    gap(actions, 8);
+    actions.addView(button("저장", true, () -> {
+      String name = nickname.getText().toString().replaceAll("^[\\p{Z}\\s]+|[\\p{Z}\\s]+$", "");
+      if (name.isEmpty()) {
+        nickname.setError("별명을 입력해 주세요.");
+        return;
+      }
+      store.setPetNickname(name);
+      dialog.dismiss();
+      render();
+    }), -2, -2);
+    dialog.getWindow().setBackgroundDrawable(shape(paper, 20, false));
+    dialog.show();
+  }
+
+  private void petSpeechBubble() {
+    gap(body, 5);
+    ImageView tail = new ImageView(this);
+    tail.setImageResource(R.drawable.pet_speech_tail);
+    LinearLayout.LayoutParams tailSize = new LinearLayout.LayoutParams(dp(16), dp(8));
+    tailSize.gravity = Gravity.CENTER_HORIZONTAL;
+    body.addView(tail, tailSize);
+    LinearLayout bubble = card(body);
+    SiteEnvironment received = store.lastReceived();
+    if (!SensorRegistry.isRegistered(received.sensorNo)) {
+      TextView empty = txt("아직 수신한 기록이 없어요.", 15, muted, false);
+      empty.setGravity(Gravity.CENTER);
+      empty.setMinHeight(dp(48));
+      add(bubble, empty);
+      return;
+    }
+
+    String name = received.siteName;
+    if (name.isEmpty() || name.equals(SensorRegistry.toPublicName(received.sensorNo))) {
+      name = "센서 " + received.sensorNo;
+    }
+    add(bubble, txt(name, 15, ink, true));
+    gap(bubble, 8);
+    View divider = new View(this);
+    divider.setBackgroundColor(lineColor);
+    bubble.addView(divider, -1, dp(1));
+    gap(bubble, 7);
+    LinearLayout readings = row();
+    readings.setGravity(Gravity.TOP);
+    add(bubble, readings);
+    SiteEnvironmentRules rules = new SiteEnvironmentRules(received.sensorNo);
+    rules.include(received.sensorNo, received.temperatureC, received.tempMeasuredAt,
+        received.humidityRh, received.humidityMeasuredAt, received.eco2Ppm, received.eco2MeasuredAt);
+    switch (rules.temperatureState()) {
+      case HOT: addPetReading(readings, "온도", received.temperatureC, "°C", "더위", 0xfff9e7ed, primary); break;
+      case COLD: addPetReading(readings, "온도", received.temperatureC, "°C", "추위", 0xffe4eef7, 0xff365674); break;
+      case NORMAL: addPetReading(readings, "온도", received.temperatureC, "°C", "적정", paper, muted); break;
+      default: addPetReading(readings, "온도", null, "°C", "", paper, muted); break;
+    }
+    gap(readings, 8);
+    switch (rules.humidityState()) {
+      case DRY: addPetReading(readings, "습도", received.humidityRh, "%", "건조", 0xfff6ecd7, 0xff775221); break;
+      case HUMID: addPetReading(readings, "습도", received.humidityRh, "%", "습함", 0xffe5f1ef, 0xff204c4d); break;
+      case NORMAL: addPetReading(readings, "습도", received.humidityRh, "%", "적정", paper, muted); break;
+      default: addPetReading(readings, "습도", null, "%", "", paper, muted); break;
+    }
+  }
+
+  private void addPetReading(LinearLayout readings, String label, Double measurement, String unit,
+                             String state, int background, int color) {
+    LinearLayout field = column();
+    weighted(readings, field);
+    add(field, txt(label, 12, muted, false));
+    LinearLayout value = row();
+    add(field, value);
+    String number = measurement == null ? "--" : String.format(Locale.KOREA, "%.1f%s", measurement, unit);
+    value.addView(txt(number, 16, ink, true), -2, -2);
+    if (!state.isEmpty()) {
+      gap(value, 8);
+      TextView tag = txt(state, 11, color, true);
+      pad(tag, 6, 3);
+      tag.setBackground(shape(background, 12, false));
+      value.addView(tag, -2, -2);
+    }
   }
 
   void catalog() {
     page("스킨 도감");
-    PetState p = store.state().pet;
-    eyebrow(body, "우왕이의 스킨");
-    gap(body, 6);
-    add(body, txt("수집한 스킨   " + p.ownedCostumes.size() + " / " + Costumes.ALL.size(), 26, ink, true));
-    int[] owned = new int[3], full = new int[3];
-    String[] ranks = {Costumes.SSR, Costumes.SR, Costumes.R};
-    for (String code : p.ownedCostumes) {
-      int i = java.util.Arrays.asList(ranks).indexOf(Costumes.rarity(code));
-      if (i < 0) continue;
-      owned[i]++;
-      if (p.stars(code) >= 3) full[i]++;
+    PetState pet = store.state().pet;
+    LinearLayout summary = row();
+    add(card(body), summary);
+    ImageView equipped = skinIcon(pet.equippedCostume, false);
+    equipped.setBackground(shape(0xfffbe9ef, 12, false));
+    pad(equipped, 5, 5);
+    summary.addView(equipped, dp(65), dp(70));
+    gap(summary, 14);
+    LinearLayout current = column();
+    weighted(summary, current);
+    add(current, txt("현재 착용", 13, muted, false));
+    gap(current, 5);
+    add(current, txt(FieldStore.costumeName(pet.equippedCostume), 21, ink, true));
+
+    for (String rarity : new String[] {Costumes.SSR, Costumes.SR, Costumes.R}) {
+      addSkinSection(rarity, pet);
     }
-    copy(body, "SSR " + owned[0] + "/10 · SR " + owned[1] + "/15 · R " + owned[2] + "/25 · 3성 "
-        + (full[0] + full[1] + full[2]) + "종");
-    gap(body, 10);
-    scene(body, p, 130);
-    gap(body, 8);
-    copy(body, "현재 착용  ·  " + (p.equippedCostume == null ? "기본 모습"
-        : Costumes.rarity(p.equippedCostume) + " " + FieldStore.costumeName(p.equippedCostume) + " "
-        + starText(p.stars(p.equippedCostume))));
-    copy(body, "같은 스킨을 다시 뽑으면 1성→2성→3성으로 자동 승급돼요. 1성부터 착용 효과가 생겨요.");
-    String section = null;
+    showPageFooter(button("스킨 뽑으러 가기", true, () -> go("draw")));
+  }
+
+  private void showPageFooter(View action) {
+    LinearLayout footer = findViewById(R.id.page_footer);
+    footer.setVisibility(View.VISIBLE);
+    View divider = new View(this);
+    divider.setBackgroundColor(lineColor);
+    footer.addView(divider, -1, dp(1));
+    LinearLayout.LayoutParams drawPosition = new LinearLayout.LayoutParams(-1, -2);
+    drawPosition.setMargins(dp(20), dp(12), dp(20), dp(10));
+    footer.addView(action, drawPosition);
+    SystemBars.padForNavigationBar(footer);
+  }
+
+  private void addSkinSection(String rarity, PetState pet) {
+    gap(body, 16);
+    add(body, txt(rarity, 18, rarityColor(rarity), true));
+    gap(body, 4);
+    LinearLayout gridRow = row();
+    int column = 0;
     for (String code : Costumes.ALL) {
-      String rarity = Costumes.rarity(code);
-      if (!rarity.equals(section)) {
-        section = rarity;
-        heading(body, rarity.equals(Costumes.SSR) ? "SSR · 캐릭터 코스프레" : rarity.equals(Costumes.SR)
-            ? "SR · 판타지 캐릭터" : "R · 직업 옷");
+      if (!rarity.equals(Costumes.rarity(code))) continue;
+      if (column == 4) {
+        gridRow = row();
+        column = 0;
       }
-      gap(body, 8);
-      LinearLayout c = card(body), r = row();
-      add(c, r);
-      boolean have = p.ownedCostumes.contains(code), wear = code.equals(p.equippedCostume);
-      TextView name = txt(rarity + "  " + FieldStore.costumeName(code)
-          + "\n" + (have ? starText(p.stars(code)) + "  " + p.stars(code) + "성" : "미보유"), 16, ink, true);
-      name.setTextColor(have ? ink : muted);
-      android.graphics.drawable.Drawable icon = getDrawable(PetArt.costumeResource(code)).mutate();
-      if (!have) {
-        android.graphics.ColorMatrix gray = new android.graphics.ColorMatrix();
-        gray.setSaturation(0);
-        icon.setColorFilter(new android.graphics.ColorMatrixColorFilter(gray));
-        icon.setAlpha(110);
+      if (column == 0) {
+        gap(body, 7);
+        add(body, gridRow);
+      } else {
+        gap(gridRow, 7);
       }
-      int height = dp(64);
-      icon.setBounds(0, 0, Math.round((float) height * icon.getIntrinsicWidth() / icon.getIntrinsicHeight()), height);
-      name.setCompoundDrawablePadding(dp(10));
-      name.setCompoundDrawables(icon, null, null, null);
-      android.text.SpannableString label = new android.text.SpannableString(name.getText());
-      label.setSpan(new android.text.style.ForegroundColorSpan(rarityColor(rarity)), 0, rarity.length(), 0);
-      name.setText(label);
-      weighted(r, name);
-      TextView b =
-          button(
-              wear ? "벗기기" : have ? "착용" : "미보유",
-              false,
-              () -> store.equip(wear ? null : code, after(wear ? "스킨을 벗었어요." : "스킨을 착용했어요.")));
-      if (!have) inactive(b);
-      r.addView(b);
+      gridRow.addView(skinTile(code, pet), new LinearLayout.LayoutParams(0, dp(82), 1));
+      column++;
     }
-    gap(body, 12);
-    add(body, button("스킨 뽑으러 가기", true, () -> go("draw")));
+    while (column < 4) {
+      gap(gridRow, 7);
+      weighted(gridRow, new Space(this));
+      column++;
+    }
+  }
+
+  private LinearLayout skinTile(String code, PetState pet) {
+    boolean owned = pet.ownedCostumes.contains(code);
+    boolean equipped = code.equals(pet.equippedCostume);
+    int stars = owned ? pet.stars(code) : 0;
+    LinearLayout tile = column();
+    pad(tile, 5, 5);
+    tile.setGravity(Gravity.CENTER_HORIZONTAL);
+    tile.setBackground(new RippleDrawable(ColorStateList.valueOf(getColor(R.color.cbnu_ripple)),
+        shape(equipped ? 0xfff1eaf9 : WHITE, 12, true), null));
+    tile.setFocusable(true);
+    tile.setContentDescription(FieldStore.costumeName(code) + " · "
+        + (equipped ? "착용 중" : owned ? "보유" : "미보유") + (owned ? " · " + stars + "성" : ""));
+    tile.setOnClickListener(view -> showSkinDetail(code));
+    tile.addView(skinIcon(code, !owned), new LinearLayout.LayoutParams(-1, 0, 1));
+    if (stars > 0) {
+      TextView badge = skinStarBadge(stars);
+      badge.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+      tile.addView(badge, -2, -2);
+    }
+    return tile;
+  }
+
+  private ImageView skinIcon(String code, boolean grayscale) {
+    ImageView image = new ImageView(this);
+    int resource = PetArt.costumeResource(code);
+    image.setImageResource(resource == 0 ? R.drawable.uwang_base : resource);
+    image.setScaleType(ImageView.ScaleType.FIT_CENTER);
+    image.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+    if (grayscale) image.setColorFilter(PetArt.grayscaleCostumeFilter());
+    return image;
+  }
+
+  private TextView skinStarBadge(int stars) {
+    TextView badge = txt(skinStars(stars), 11, 0xff956100, true);
+    badge.setGravity(Gravity.CENTER);
+    pad(badge, 5, 2);
+    badge.setBackground(shape(0xfffbedcf, 12, false));
+    return badge;
+  }
+
+  private static String skinStars(int stars) {
+    return stars == 0 ? "☆" : String.join("", Collections.nCopies(stars, "⭐"));
+  }
+
+  private AlertDialog skinDetailDialog;
+  private UUID catalogEquipOwner;
+
+  private void showSkinDetail(String code) {
+    PetState pet = store.state().pet;
+    String name = FieldStore.costumeName(code);
+    String rarity = Costumes.rarity(code);
+    boolean owned = pet.ownedCostumes.contains(code);
+    boolean equipped = code.equals(pet.equippedCostume);
+    int stars = owned ? pet.stars(code) : 0;
+    LinearLayout detail = column();
+    pad(detail, 18, 16);
+
+    LinearLayout title = row();
+    detail.addView(title, -2, -2);
+    title.addView(txt(name, 23, ink, true), new LinearLayout.LayoutParams(-2, -2, 1));
+    if (owned) {
+      gap(title, 8);
+      TextView actual = skinStarBadge(stars);
+      actual.setContentDescription("보유 성급 " + stars + "성");
+      title.addView(actual, -2, -2);
+    }
+    gap(detail, 8);
+    LinearLayout status = row();
+    add(detail, status);
+    TextView grade = txt(rarity, 12, rarityColor(rarity), true);
+    int gradeBackground = Costumes.SSR.equals(rarity) ? 0xfffbedcf
+        : Costumes.SR.equals(rarity) ? 0xfff1eaf9 : 0xffe6f0fa;
+    grade.setBackground(shape(gradeBackground, 10, false));
+    pad(grade, 9, 4);
+    status.addView(grade, -2, -2);
+    gap(status, 10);
+    add(status, txt(equipped ? "착용 중" : owned ? "보유" : "미보유", 13, muted, false));
+    gap(detail, 13);
+
+    SkinPreviewView preview = new SkinPreviewView(this, code, !owned);
+    preview.setBackground(shape(!owned ? 0xfff4ebfa : 0xfffbe9ef, 15, false));
+    detail.addView(preview, -1, dp(190));
+    gap(detail, 13);
+    add(detail, txt("성급 미리보기", 16, ink, true));
+    gap(detail, 8);
+    LinearLayout levels = row();
+    add(detail, levels);
+    List<TextView> choices = new ArrayList<>(Costumes.MAX_STARS + 1);
+    for (int level = 0; level <= Costumes.MAX_STARS; level++) {
+      if (level > 0) gap(levels, 5);
+      int previewLevel = level;
+      TextView choice = button(skinStars(level), false,
+          () -> selectSkinPreviewLevel(preview, choices, previewLevel));
+      choice.setContentDescription(level + "성 효과 미리보기");
+      choice.setSingleLine();
+      choice.setTextSize(15);
+      pad(choice, 2, 4);
+      StateListDrawable colors = new StateListDrawable();
+      colors.addState(new int[] {android.R.attr.state_selected}, shape(primary, 12, false));
+      colors.addState(new int[0], shape(WHITE, 12, true));
+      choice.setBackground(new RippleDrawable(ColorStateList.valueOf(getColor(R.color.cbnu_ripple)),
+          colors, null));
+      choice.setTextColor(new ColorStateList(
+          new int[][] {new int[] {android.R.attr.state_selected}, new int[0]},
+          new int[] {WHITE, primary}));
+      weighted(levels, choice);
+      choices.add(choice);
+    }
+    selectSkinPreviewLevel(preview, choices, stars);
+    addReadingDivider(detail);
+
+    ScrollView scroll = new ScrollView(this);
+    scroll.addView(detail);
+    AlertDialog dialog = new AlertDialog.Builder(this).setView(scroll).create();
+    dialog.getWindow().setBackgroundDrawable(shape(paper, 20, false));
+    LinearLayout actions = row();
+    actions.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+    add(detail, actions);
+    actions.addView(button("닫기", !owned, dialog::dismiss), -2, -2);
+    if (owned) {
+      gap(actions, 8);
+      TextView equip = button(equipped ? "착용 해제" : "착용", true, () -> {});
+      equip.setOnClickListener(view -> changeCatalogOutfit(code, equip));
+      actions.addView(equip, -2, -2);
+    }
+    skinDetailDialog = dialog;
+    dialog.setOnDismissListener(ignored -> {
+      if (skinDetailDialog == dialog) skinDetailDialog = null;
+    });
+    dialog.show();
+  }
+
+  private void selectSkinPreviewLevel(SkinPreviewView preview, List<TextView> choices, int stars) {
+    preview.setStars(stars);
+    preview.setContentDescription(stars + "성 스킨 효과 미리보기");
+    for (int index = 0; index < choices.size(); index++) {
+      choices.get(index).setSelected(index == stars);
+    }
+  }
+
+  private void changeCatalogOutfit(String code, TextView action) {
+    UUID owner = store.id;
+    if (owner == null || owner.equals(catalogEquipOwner)) return;
+    PetState pet = store.state().pet;
+    if (!pet.ownedCostumes.contains(code)) return;
+    boolean remove = code.equals(pet.equippedCostume);
+    catalogEquipOwner = owner;
+    action.setEnabled(false);
+    store.equip(remove ? null : code, error -> {
+      if (owner.equals(catalogEquipOwner)) catalogEquipOwner = null;
+      if (isFinishing() || isDestroyed() || !"catalog".equals(screen)) return;
+      if (error != null) {
+        action.setEnabled(true);
+        toast(error);
+        return;
+      }
+      int position = ((ScrollView) body.getParent()).getScrollY();
+      if (skinDetailDialog != null) skinDetailDialog.dismiss();
+      render();
+      ScrollView updated = (ScrollView) body.getParent();
+      updated.post(() -> updated.scrollTo(0, position));
+      toast(remove ? "스킨 착용을 해제했어요." : "스킨을 착용했어요.");
+    });
   }
 
   private boolean drawingOutfit;
   private long drawStartedAt, capsuleDispensedAt;
   private final Handler drawHandler = new Handler(Looper.getMainLooper());
   private CapsuleMachineView capsuleMachine;
+  private List<DrawResult.Drop> pendingDrawResults;
+  private UUID drawOwner;
+  private AlertDialog drawDialog;
+  private static final int DRAW_PLUM = 0xff392238;
+  private static final int DRAW_GOLD = 0xffffdf9a;
 
   @Override protected void onDestroy() {
     drawHandler.removeCallbacksAndMessages(null);
+    if (skinDetailDialog != null) skinDetailDialog.dismiss();
+    if (drawDialog != null) drawDialog.dismiss();
     super.onDestroy();
   }
 
   void drawPage() {
-    page("뽑기");
-    PetState p = store.state().pet;
-    eyebrow(body, "스킨 도감   /   코스튬 뽑기");
-    gap(body, 6);
-    add(body, txt("다음 의상은 뭘까?", 28, ink, true));
-    gap(body, 12);
+    if (!Objects.equals(drawOwner, store.id)) {
+      drawOwner = store.id;
+      drawHandler.removeCallbacksAndMessages(null);
+      drawingOutfit = false;
+      capsuleDispensedAt = 0;
+      pendingDrawResults = null;
+    }
+    page("우왕이 스킨 뽑기");
+    PetState pet = store.state().pet;
+    LinearLayout balanceRow = row();
+    balanceRow.setGravity(Gravity.END);
+    add(body, balanceRow);
+    TextView balance = smallTag(balanceRow, preview() ? "테스트 모드" : "🍓 " + pet.foodBalance);
+    if (!preview()) balance.setContentDescription("보유 열매 " + pet.foodBalance + "개");
+    gap(body, 22);
     capsuleMachine = new CapsuleMachineView(this);
     capsuleMachine.showDraw(drawingOutfit ? drawStartedAt : 0, capsuleDispensedAt);
-    body.addView(capsuleMachine, -1, dp(218));
-    gap(body, 12);
-    LinearLayout c = card(body);
-    java.util.Map<String, Integer> stars = PetCostumes.starsOf(p.ownedCostumes, p.costumeStars);
-    if (preview()) {
-      for (String code : store.review.prefs.getStringSet("outfits", java.util.Collections.emptySet())) stars.put(code, 3);
-    }
-    int remaining = PetCostumes.candidates(stars).size();
-    if (preview()) {
-      add(c, txt("미보유 스킨 " + remaining + "종", 20, ink, true));
-    } else {
-      add(c, txt("한 번에 먹이 " + p.nextDrawCost + "개", 20, ink, true));
-      gap(c, 6);
-      copy(c, "현재 먹이 " + p.foodBalance + "개 · 뽑을 수 있는 스킨 " + remaining + "종");
-      java.util.Map<String, Double> odds = PetCostumes.rarityOdds(stars);
-      StringBuilder o = new StringBuilder();
-      for (java.util.Map.Entry<String, Double> e : odds.entrySet()) {
-        if (o.length() > 0) o.append(" · ");
-        double pct = e.getValue() * 100;
-        o.append(e.getKey()).append(' ').append(pct == Math.rint(pct)
-            ? String.valueOf((long) pct) : String.format(java.util.Locale.KOREA, "%.1f", pct)).append('%');
-      }
-      if (o.length() > 0) copy(c, "확률  " + o);
-    }
-    PetActionError error = PetCostumes.drawError(p.level, p.foodBalance, stars);
-    String hint =
-        error == null
-            ? "같은 스킨이 나오면 자동으로 성급이 올라가요 (최대 3성)."
-            : error == PetActionError.LEVEL_LOCKED
-                ? "성체가 되는 Lv.16에 열려요."
-                : error == PetActionError.ALL_OWNED ? "50종 모두 3성이에요." : "먹이가 부족해요.";
-    gap(c, 8);
-    copy(c, preview() && remaining > 0 ? "테스트 모드에서는 먹이 없이 미보유 의상을 뽑아 착용할 수 있어요."
-        : remaining == 0 ? "50종 모두 3성이에요." : hint);
-    gap(c, 10);
-    String drawLabel = preview() ? "테스트 뽑기 · 무료" : "먹이 " + p.nextDrawCost + "개로 뽑기";
-    TextView b = button(drawingOutfit ? "뽑는 중…" : drawLabel,
-        true, () -> {
-          if (drawingOutfit) return;
-          drawingOutfit = true;
-          drawStartedAt = SystemClock.uptimeMillis();
-          capsuleDispensedAt = 0;
-          render();
-          if (preview()) store.sampleOutfit(this::onOutfitDrawn);
-          else store.draw(this::onOutfitDrawn);
-        });
-    if (drawingOutfit || (preview() ? remaining == 0 : error != null)) inactive(b);
-    add(c, b);
+    body.addView(capsuleMachine, -1, dp(326));
+    LinearLayout infoRow = row();
+    infoRow.setGravity(Gravity.END);
+    add(body, infoRow);
+    TextView info = button("ⓘ 확률 정보", false, this::showDrawOdds);
+    info.setTextSize(13);
+    if (drawingOutfit || pendingDrawResults != null) inactive(info);
+    infoRow.addView(info, -2, -2);
     gap(body, 10);
-    add(body, button("스킨 도감 보기", false, () -> go("catalog")));
+    LinearLayout actions = row();
+    add(body, actions);
+    Map<String, Integer> stars = drawStars(pet);
+    int available = preview() ? PetCostumes.candidates(stars).size() : PetCostumes.remainingDraws(stars);
+    int pending = store.pendingDrawCount();
+    weighted(actions, drawOption(false, pet, available, pending));
+    gap(actions, 10);
+    weighted(actions, drawOption(true, pet, available, pending));
+    showPageFooter(button("스킨 도감 보기", false, () -> go("catalog")));
+    if (!drawingOutfit && pendingDrawResults != null) capsuleMachine.post(this::revealDrawResults);
+  }
+
+  private Map<String, Integer> drawStars(PetState pet) {
+    Map<String, Integer> stars = PetCostumes.starsOf(pet.ownedCostumes, pet.costumeStars);
+    if (preview()) stars.replaceAll((code, level) -> Costumes.MAX_STARS);
+    return stars;
+  }
+
+  private TextView drawOption(boolean bundle, PetState pet, int available, int pending) {
+    int count = bundle ? PetCostumes.BUNDLE_DRAWS : 1;
+    long cost = bundle ? PetCostumes.BUNDLE_COST : PetCostumes.DRAW_COST;
+    String label = bundle ? "10+1회" : "1회";
+    String unavailable = "";
+    if (pending != count) {
+      if (!preview() && pet.level < 16) unavailable = "Lv.16부터";
+      else if (available == 0) unavailable = "뽑기 완료";
+      else if (available < count) unavailable = "남은 횟수 부족";
+      else if (!preview() && pet.foodBalance < cost) unavailable = "🍓 부족";
+    }
+    String caption = preview() ? "무료" : "🍓 ×" + cost;
+    String status = drawingOutfit ? "뽑는 중…" : pending == count ? "결과 확인" : unavailable;
+    TextView action = button(label + "\n" + caption + (status.isEmpty() ? "" : "\n" + status),
+        true, () -> startSkinDraw(bundle));
+    action.setMinHeight(dp(68));
+    action.setContentDescription(label + " 뽑기 · " + (preview() ? "무료" : "열매 " + cost + "개")
+        + (status.isEmpty() ? "" : " · " + status));
+    if (drawingOutfit || pendingDrawResults != null || (pending != 0 && pending != count)
+        || !unavailable.isEmpty()) inactive(action);
+    return action;
+  }
+
+  private void showDrawOdds() {
+    Map<String, Integer> stars = drawStars(store.state().pet);
+    Map<String, Double> odds = PetCostumes.costumeOdds(stars);
+    if (preview()) {
+      List<String> available = PetCostumes.candidates(stars);
+      odds.replaceAll((code, value) -> available.contains(code) ? 1.0 / available.size() : 0);
+    }
+
+    LinearLayout content = column();
+    pad(content, 18, 17);
+    add(content, txt("확률 정보", 23, ink, true));
+    gap(content, 8);
+    copy(content, preview() ? "테스트 뽑기 1회 기준" : "1회 기준 · 현재 보유 성급 반영");
+    addReadingDivider(content);
+    LinearLayout header = row();
+    add(content, header);
+    addDrawOddsRow(header, "스킨", "등장 확률", true);
+
+    ScrollView scroll = new ScrollView(this);
+    LinearLayout table = column();
+    scroll.addView(table);
+    content.addView(scroll, -1, dp(Math.min(380, getResources().getConfiguration().screenHeightDp / 2)));
+    String section = null;
+    for (String code : Costumes.ALL) {
+      String rarity = Costumes.rarity(code);
+      if (!rarity.equals(section)) {
+        section = rarity;
+        gap(table, 10);
+        add(table, txt(rarity, 15, rarityColor(rarity), true));
+      }
+      double chance = odds.get(code);
+      String percent = chance == 0 ? "0%" : String.format(Locale.KOREA, "%.4f%%", chance * 100);
+      LinearLayout item = row();
+      add(table, item);
+      addDrawOddsRow(item, FieldStore.costumeName(code), percent, false);
+      View divider = new View(this);
+      divider.setBackgroundColor(lineColor);
+      table.addView(divider, -1, dp(1));
+    }
+    showDrawDialog(content, paper, "닫기", null, null);
+  }
+
+  private void addDrawOddsRow(LinearLayout row, String name, String percent, boolean heading) {
+    TextView skin = txt(name, 13, heading ? muted : ink, heading);
+    skin.setMinHeight(dp(31));
+    weighted(row, skin);
+    gap(row, 6);
+    TextView rate = txt(percent, 13, heading ? muted : ink, true);
+    rate.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+    row.addView(rate, dp(79), -2);
+  }
+
+  private void startSkinDraw(boolean bundle) {
+    if (drawingOutfit || pendingDrawResults != null) return;
+    drawingOutfit = true;
+    drawStartedAt = SystemClock.uptimeMillis();
+    capsuleDispensedAt = 0;
+    render();
+    store.draw(bundle, this::onOutfitDrawn);
   }
 
   private boolean viewingDraw() {
     return !isFinishing() && !isDestroyed() && "draw".equals(screen);
   }
 
-  private void onOutfitDrawn(String code, String rarity, int stars, String problem) {
-    if (!viewingDraw() || problem != null) {
+  private void onOutfitDrawn(List<DrawResult.Drop> drops, String problem) {
+    if (isFinishing() || isDestroyed()) return;
+    if (problem != null) {
       drawingOutfit = false;
       if (viewingDraw()) {
         render();
         toast(problem);
       }
+      return;
+    }
+    pendingDrawResults = drops;
+    if (!viewingDraw()) {
+      drawingOutfit = false;
       return;
     }
     long delay = Math.max(0, drawStartedAt + CapsuleMachineView.MIX_MS - SystemClock.uptimeMillis());
@@ -407,34 +913,117 @@ abstract class FieldPages extends Ui {
       }
       capsuleDispensedAt = SystemClock.uptimeMillis();
       capsuleMachine.showDraw(drawStartedAt, capsuleDispensedAt);
-      drawHandler.postDelayed(() -> revealOutfit(code, rarity, stars), CapsuleMachineView.REVEAL_MS);
+      drawHandler.postDelayed(this::revealDrawResults, CapsuleMachineView.REVEAL_MS);
     }, delay);
   }
 
-  private void revealOutfit(String code, String rarity, int stars) {
+  private void revealDrawResults() {
     drawingOutfit = false;
     if (!viewingDraw()) {
       capsuleDispensedAt = 0;
       return;
     }
+    if (pendingDrawResults == null) return;
+    List<DrawResult.Drop> drops = pendingDrawResults;
+    pendingDrawResults = null;
     render();
-    LinearLayout scene = column();
-    scene.addView(new FieldScene(this, 16, code, stars, store.petEnvironment()), -1, dp(190));
-    TextView grade = txt((rarity == null ? "" : rarity + "  ") + starText(stars) + "  " + stars + "성"
-        + (stars == 0 ? " · 새 스킨" : " · 자동 승급"), 17, rarity == null ? ink : rarityColor(rarity), true);
-    grade.setGravity(android.view.Gravity.CENTER);
-    scene.addView(grade);
-    boolean wearing = code.equals(store.state().pet.equippedCostume);
-    AlertDialog.Builder dialog = new AlertDialog.Builder(this)
-        .setTitle(FieldStore.costumeName(code) + (stars == 0 ? " 획득" : " " + stars + "성 달성"))
-        .setView(scene)
-        .setOnDismissListener(d -> {
-          capsuleDispensedAt = 0;
-          if (viewingDraw()) capsuleMachine.showDraw(0, 0);
-        });
-    if (wearing) dialog.setPositiveButton("확인", null);
-    else dialog.setPositiveButton("지금 착용", (d, w) -> store.equip(code, after("스킨을 착용했어요.")))
-        .setNegativeButton("나중에", null);
+    if (drops.size() == 1) showSingleDrop(drops.get(0));
+    else showBundleDrops(drops);
+  }
+
+  private void showSingleDrop(DrawResult.Drop drop) {
+    LinearLayout panel = column();
+    pad(panel, 18, 18);
+    addCenteredDrawText(panel, drop.stars == 0 ? "새 스킨 획득" : "성급 상승", 17, DRAW_GOLD);
+    gap(panel, 8);
+    addCenteredDrawText(panel, FieldStore.costumeName(drop.costume), 28, WHITE);
+    gap(panel, 10);
+    addCenteredDrawText(panel, drop.rarity + "  " + skinStars(drop.stars), 16, DRAW_GOLD);
+    gap(panel, 9);
+    SkinPreviewView art = new SkinPreviewView(this, drop.costume, false);
+    art.setStars(drop.stars);
+    GradientDrawable glow = new GradientDrawable();
+    glow.setColors(new int[] {0xff6d415c, DRAW_PLUM});
+    glow.setGradientType(GradientDrawable.RADIAL_GRADIENT);
+    glow.setGradientRadius(dp(105));
+    art.setBackground(glow);
+    panel.addView(art, -1, dp(210));
+    boolean worn = drop.costume.equals(store.state().pet.equippedCostume);
+    showDrawDialog(panel, DRAW_PLUM, worn ? "확인" : "지금 착용", worn ? null : "나중에",
+        worn ? null : () -> store.equip(drop.costume, after("스킨을 착용했어요.")));
+  }
+
+  private void showBundleDrops(List<DrawResult.Drop> drops) {
+    LinearLayout panel = column();
+    pad(panel, 18, 18);
+    addCenteredDrawText(panel, "10+1회 뽑기 결과", 23, WHITE);
+    gap(panel, 9);
+    int acquired = 0;
+    for (DrawResult.Drop drop : drops) if (drop.stars == 0) acquired++;
+    addCenteredDrawText(panel, "새 스킨 " + acquired + "종 · 성급 상승 " + (drops.size() - acquired) + "회",
+        15, DRAW_GOLD);
+    gap(panel, 14);
+    for (int start = 0; start < drops.size(); start += 4) {
+      LinearLayout grid = row();
+      add(panel, grid);
+      for (int slot = 0; slot < 4; slot++) {
+        if (slot > 0) gap(grid, 6);
+        int index = start + slot;
+        if (index >= drops.size()) {
+          weighted(grid, new Space(this));
+          continue;
+        }
+        DrawResult.Drop drop = drops.get(index);
+        LinearLayout tile = column();
+        tile.setBackground(shape(0xff57374d, 10, false));
+        pad(tile, 3, 4);
+        tile.setContentDescription(FieldStore.costumeName(drop.costume)
+            + (drop.stars == 0 ? " 새 스킨" : " " + drop.stars + "성"));
+        tile.addView(skinIcon(drop.costume, false), -1, dp(48));
+        addCenteredDrawText(tile, drop.stars == 0 ? "새 스킨" : skinStars(drop.stars), 10, DRAW_GOLD);
+        weighted(grid, tile);
+      }
+      gap(panel, 8);
+    }
+    showDrawDialog(panel, DRAW_PLUM, "확인", null, null);
+  }
+
+  private void addCenteredDrawText(LinearLayout panel, String text, int size, int color) {
+    TextView label = txt(text, size, color, true);
+    label.setGravity(Gravity.CENTER);
+    add(panel, label);
+  }
+
+  private void showDrawDialog(LinearLayout panel, int background, String confirmLabel,
+                              String dismissLabel, Runnable confirmAction) {
+    gap(panel, 12);
+    ScrollView scroll = new ScrollView(this);
+    scroll.addView(panel);
+    AlertDialog dialog = new AlertDialog.Builder(this).setView(scroll).create();
+    dialog.getWindow().setBackgroundDrawable(shape(background, 22, false));
+    LinearLayout actions = row();
+    actions.setGravity(Gravity.END);
+    add(panel, actions);
+    if (dismissLabel != null) {
+      TextView later = button(dismissLabel, false, dialog::dismiss);
+      later.setTextColor(WHITE);
+      later.setBackground(new RippleDrawable(ColorStateList.valueOf(0x26ffffff),
+          shape(background, 14, false), null));
+      actions.addView(later, -2, -2);
+      gap(actions, 8);
+    }
+    actions.addView(button(confirmLabel, true, () -> {
+      dialog.dismiss();
+      if (confirmAction != null) confirmAction.run();
+    }), -2, -2);
+    drawDialog = dialog;
+    dialog.setOnDismissListener(ignored -> {
+      if (drawDialog == dialog) drawDialog = null;
+      if (!drawingOutfit && capsuleDispensedAt != 0) {
+        capsuleDispensedAt = 0;
+        if (viewingDraw()) capsuleMachine.showDraw(0, 0);
+      }
+    });
     dialog.show();
   }
 
@@ -498,7 +1087,7 @@ abstract class FieldPages extends Ui {
   }
 
   void ranking() {
-    page("탐사대 랭킹");
+    page("랭킹");
     if (preview()) { copy(body, "일반 모드에서 팀 랭킹을 확인할 수 있어요."); return; }
     Ranking r = store.ranking();
     if (r == null) {
@@ -515,18 +1104,16 @@ abstract class FieldPages extends Ui {
           });
       return;
     }
+    LinearLayout me = card(body);
+    eyebrow(me, "내 순위");
+    gap(me, 6);
+    addRankRow(me, r.me);
     heading(body, "상위 50명");
-    copy(body, "레벨과 진행도가 같으면 같은 순위예요.");
-    gap(body, 8);
     LinearLayout list = card(body);
     for (RankRow entry : r.top) {
       addRankRow(list, entry);
       gap(list, 8);
     }
-    LinearLayout me = card(body);
-    eyebrow(me, "내 순위");
-    gap(me, 6);
-    addRankRow(me, r.me);
   }
 
   private void addRankRow(LinearLayout parent, RankRow entry) {
@@ -596,140 +1183,254 @@ abstract class FieldPages extends Ui {
 
   void board() {
     page("환경 개선 게시판");
-    LinearLayout filters = row();
-    add(body, filters);
-    weighted(filters, button("센서 " + boardSensor + " ▾", false, () ->
-        pick("게시판 센서", sensorNumbers(), false, n -> { boardSensor = n; render(); })));
-    weighted(filters, button(ReviewField.slot(boardHour) + " ▾", false, () ->
-        pick("수집 시간대", ReviewField.HOURS, true, h -> { boardHour = h; render(); })));
     if (!preview()) {
-      add(body, button("불편 유형 · " + (boardIssue == null ? "전체" : ResultText.issue(boardIssue)) + " ▾", false,
-          this::pickBoardIssue));
-      add(body, button("피드백 작성", true, this::openForm));
-      add(body, button("환경 개선 결과", false, () -> startActivity(
-          com.opensrc.cet.results.SiteResultsActivity.createIntent(this, boardSensor))));
-      LinearLayout target = body;
-      TextView status = txt("의견을 불러오는 중…", 15, muted, false);
-      add(target, status);
-      store.db.getFeedbackBoard(boardSensor, boardHour, null, r -> {
-        if (!current(target)) return;
-        if (!r.ok) { retry(target, status, FieldStore.message(r.error)); return; }
-        target.removeView(status);
-        FeedbackBoard board = r.data;
-        SiteSlot<Issue> slot = board.summary;
-        heading(target, board.siteName + " · " + ResultText.slot(boardHour)
-            + (slot == null ? "" : " · " + ResultText.status(slot.status)));
-        if (slot != null) {
-          copy(target, "최근 14일 의견 " + slot.responseN + "건 · 불편 " + slot.uncomfortableN
-              + "건 (" + ResultText.rate(slot.discomfortRate) + ") · 불편 접수 " + slot.distinctDiscomfortDays + "일");
-          if (!slot.topIssues.isEmpty()) copy(target, "주요 불편 · " + ResultText.topIssues(slot.topIssues));
-        }
-        if (board.days.isEmpty()) copy(target, "이 시간대에 등록된 의견이 없어요.");
-        int shown = 0;
-        for (BoardDay day : board.days) {
-          List<BoardPost> posts = new ArrayList<>();
-          for (BoardPost post : day.posts) if (boardIssue == null || post.issues.contains(boardIssue)) posts.add(post);
-          if (posts.isEmpty()) continue;
-          // 같은 수집일 안에서는 최근 제출순
-          posts.sort((a, b) -> b.submittedAt.compareTo(a.submittedAt));
-          heading(target, day.collectionDate + " 수집");
-          for (BoardPost post : posts) {
-            shown++;
-            LinearLayout item = card(target);
-            item.setClickable(true);
-            item.setOnClickListener(v -> postDetail(board.siteName, day.collectionDate, post));
-            eyebrow(item, "제출 " + java.time.format.DateTimeFormatter.ofPattern("MM.dd HH:mm")
-                .withZone(java.time.ZoneId.of("Asia/Seoul")).format(post.submittedAt)
-                + " · " + evidenceLabel(post.evidenceCount, post.photoUrl != null));
-            List<String> issues = new ArrayList<>();
-            for (Issue issue : post.issues) issues.add(ResultText.issue(issue));
-            copy(item, TEMP[post.feltTemp.ordinal()] + " · " + HUMID[post.feltHumidity.ordinal()]
-                + " · " + String.join(", ", issues));
-            if (post.memo != null && !post.memo.isEmpty()) {
-              TextView memo = txt(post.memo, 15, ink, false);
-              memo.setMaxLines(2);
-              memo.setEllipsize(TextUtils.TruncateAt.END);
-              add(item, memo);
-            }
-            copy(item, "눌러서 자세히 보기" + (post.photoUrl != null ? " · 사진 있음" : ""));
-          }
-        }
-        if (!board.days.isEmpty() && shown == 0) copy(target, "이 불편 유형의 의견이 없어요.");
+      LinearLayout toolbar = findViewById(R.id.toolbar);
+      TextView results = button("환경 개선 결과", false, () -> startActivity(
+          com.opensrc.cet.results.SiteResultsActivity.createIntent(this, boardSensor == 0 ? null : boardSensor)));
+      results.setTextSize(12);
+      pad(results, 7, 4);
+      results.setBackground(new RippleDrawable(ColorStateList.valueOf(getColor(R.color.cbnu_ripple)),
+          shape(paper, 12, false), null));
+      toolbar.addView(results, -2, -2);
+    }
+
+    LinearLayout filters = findViewById(R.id.page_controls);
+    filters.setVisibility(View.VISIBLE);
+    weighted(filters, boardFilter("센서 선택", boardSensorLabel(boardSensor), () -> {
+      List<Integer> sensors = new ArrayList<>();
+      sensors.add(0);
+      for (int sensor : sensorNumbers()) sensors.add(sensor);
+      showSensorChoices("센서 선택", sensors, boardSensor, this::boardSensorLabel, next -> {
+        boardSensor = next;
+        render();
       });
+    }));
+    gap(filters, 8);
+    weighted(filters, boardFilter("수집 시간대", boardHourLabel(boardHour), () -> {
+      List<Integer> hours = new ArrayList<>();
+      hours.add(NO_SLOT);
+      for (int hour : ReviewField.HOURS) hours.add(hour);
+      showSensorChoices("수집 시간대", hours, boardHour, this::boardHourLabel, next -> {
+        boardHour = next;
+        render();
+      });
+    }));
+    gap(filters, 8);
+    weighted(filters, boardFilter("정렬", boardAscending ? "오래된순" : "최신순", () ->
+        showSensorChoices("수집 기록 정렬", Arrays.asList(false, true), boardAscending,
+            ascending -> ascending ? "오래된순 (오름차순)" : "최신순 (내림차순)", next -> {
+              boardAscending = next;
+              render();
+            })));
+
+    ScrollView scroll = (ScrollView) body.getParent();
+    showPageFooter(button("피드백 작성", true, this::openForm));
+
+    Integer sensor = boardSensor == 0 ? null : boardSensor;
+    Integer hour = boardHour == NO_SLOT ? null : boardHour;
+    if (preview()) {
+      FeedbackFeed feed = store.review.feed(sensor, hour, boardAscending);
+      appendBoardPosts(body, null, feed.posts);
+      if (feed.posts.isEmpty()) copy(body, "조건에 맞는 게시글이 없어요.");
       return;
     }
-    List<ReviewField.Post> posts = store.review.posts(boardSensor, boardHour);
-    SiteSlot<Issue> summary = store.review.summary(boardSensor, boardHour, posts);
-    heading(body, "센서 " + boardSensor + " · " + ReviewField.slot(boardHour) + " · " + ResultText.status(summary.status));
-    LinearLayout totals = card(body);
-    copy(totals, "최근 14일 의견 " + summary.responseN + "건 중 불편 " + summary.uncomfortableN
-        + "건 (" + ResultText.rate(summary.discomfortRate) + ") · 불편 접수 " + summary.distinctDiscomfortDays + "일");
-    if (!summary.topIssues.isEmpty()) copy(totals, "주요 불편 · " + ResultText.topIssues(summary.topIssues));
-    gap(body, 8);
-    add(body, button("피드백 작성", true, this::openForm));
-    if (posts.isEmpty()) copy(body, "이 시간대에는 아직 의견이 없어요.");
-    java.time.LocalDate day = null;
-    for (ReviewField.Post post : posts) {
-      if (!post.day.equals(day)) { day = post.day; heading(body, day + " 수집"); }
-      LinearLayout c = card(body);
-      eyebrow(c, "제출 " + MainActivity.time(post.at) + " · 근거 " + post.evidence + "건");
-      gap(c, 4);
-      add(c, txt(post.text, 15, ink, false));
-      gap(body, 6);
+
+    BoardFeedView feed = new BoardFeedView(body, scroll, sensor, hour, boardAscending);
+    scroll.setOnScrollChangeListener((view, x, y, oldX, oldY) -> feed.loadNearEnd());
+    feed.load();
+  }
+
+  private String boardSensorLabel(int sensor) {
+    return sensor == 0 ? "전체" : "센서 " + sensor;
+  }
+
+  private String boardHourLabel(int hour) {
+    return hour == NO_SLOT ? "전체" : ResultText.slot(hour);
+  }
+
+  private TextView boardFilter(String label, String value, Runnable select) {
+    android.text.SpannableString text = new android.text.SpannableString(label + "\n" + value + "  ⌄");
+    text.setSpan(new android.text.style.ForegroundColorSpan(muted), 0, label.length(), 0);
+    text.setSpan(new android.text.style.RelativeSizeSpan(.8f), 0, label.length(), 0);
+    TextView filter = button("", false, select);
+    filter.setText(text);
+    filter.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+    filter.setMinHeight(dp(54));
+    pad(filter, 8, 5);
+    filter.setContentDescription(label + " · " + value);
+    return filter;
+  }
+
+  private final class BoardFeedView {
+    private final LinearLayout target;
+    private final ScrollView scroll;
+    private final Integer sensor, hour;
+    private final boolean ascending;
+    private FeedbackFeed.Entry cursor;
+    private java.time.LocalDate lastDay;
+    private boolean hasMore = true, loading, failed;
+
+    BoardFeedView(LinearLayout target, ScrollView scroll, Integer sensor, Integer hour, boolean ascending) {
+      this.target = target;
+      this.scroll = scroll;
+      this.sensor = sensor;
+      this.hour = hour;
+      this.ascending = ascending;
+    }
+
+    void loadNearEnd() {
+      if (target.getHeight() - scroll.getScrollY() - scroll.getHeight() <= dp(160)) load();
+    }
+
+    void load() {
+      if (!current(target) || !hasMore || loading || failed) return;
+      loading = true;
+      TextView status = txt("게시글을 불러오는 중…", 14, muted, false);
+      add(target, status);
+      store.db.getFeedbackFeed(sensor, hour, ascending, cursor, result -> {
+        if (!current(target)) return;
+        loading = false;
+        target.removeView(status);
+        if (!result.ok) {
+          failed = true;
+          add(target, status);
+          status.setText(FieldStore.message(result.error));
+          TextView retry = button("다시 시도", false, () -> {});
+          retry.setOnClickListener(view -> {
+            target.removeView(status);
+            target.removeView(retry);
+            failed = false;
+            load();
+          });
+          add(target, retry);
+          return;
+        }
+        List<FeedbackFeed.Entry> posts = result.data.posts;
+        hasMore = result.data.hasMore && !posts.isEmpty();
+        if (posts.isEmpty() && cursor == null) copy(target, "조건에 맞는 게시글이 없어요.");
+        if (!posts.isEmpty()) {
+          lastDay = appendBoardPosts(target, lastDay, posts);
+          cursor = posts.get(posts.size() - 1);
+        }
+        if (hasMore) scroll.post(this::loadNearEnd);
+      });
     }
   }
 
-  private void pickBoardIssue() {
-    Issue[] values = Issue.values();
-    String[] labels = new String[values.length + 1];
-    labels[0] = "전체";
-    for (int i = 0; i < values.length; i++) labels[i + 1] = ResultText.issue(values[i]);
-    new AlertDialog.Builder(this).setTitle("불편 유형")
-        .setItems(labels, (d, which) -> { boardIssue = which == 0 ? null : values[which - 1]; render(); })
-        .show();
+  private java.time.LocalDate appendBoardPosts(LinearLayout target, java.time.LocalDate lastDay,
+                                                List<FeedbackFeed.Entry> posts) {
+    for (FeedbackFeed.Entry entry : posts) {
+      if (!entry.collectionDate.equals(lastDay)) {
+        heading(target, entry.collectionDate + " 수집");
+        lastDay = entry.collectionDate;
+      } else {
+        gap(target, 8);
+      }
+      BoardPost post = entry.post;
+      LinearLayout item = card(target);
+      item.setFocusable(true);
+      item.setOnClickListener(view -> postDetail(entry.siteName, entry.collectionDate, entry.slotStartHour, post));
+      eyebrow(item, boardSensorLabel(entry.sensorNo) + " · " + ResultText.slot(entry.slotStartHour) + " 수집");
+      gap(item, 4);
+      copy(item, "제출 " + BOARD_SUBMITTED_AT.format(post.submittedAt)
+          + " · " + evidenceLabel(post.evidenceCount, post.photoUrl != null));
+      List<String> issues = new ArrayList<>();
+      for (Issue issue : post.issues) issues.add(ResultText.issue(issue));
+      copy(item, TEMP[post.feltTemp.ordinal()] + " · " + HUMID[post.feltHumidity.ordinal()]
+          + (issues.isEmpty() ? "" : " · " + String.join(", ", issues)));
+      if (post.memo != null && !post.memo.isEmpty()) {
+        TextView memo = txt(post.memo, 15, ink, false);
+        memo.setMaxLines(2);
+        memo.setEllipsize(TextUtils.TruncateAt.END);
+        add(item, memo);
+      }
+    }
+    return lastDay;
   }
 
+  private static final java.time.format.DateTimeFormatter BOARD_SUBMITTED_AT =
+      java.time.format.DateTimeFormatter.ofPattern("MM.dd HH:mm").withZone(ReviewField.KST);
+
   /** 게시글 상세: 전체 메모, 체감 온도·습도, 불편 유형, 근거 수, 사진(누르면 크게) */
-  void postDetail(String siteName, java.time.LocalDate collectionDate, BoardPost post) {
+  void postDetail(String siteName, java.time.LocalDate collectionDate, int slotStartHour, BoardPost post) {
     LinearLayout box = column();
-    pad(box, 4, 4);
-    eyebrow(box, siteName + " · " + collectionDate + " " + ResultText.slot(boardHour) + " 수집");
-    copy(box, "제출 " + java.time.format.DateTimeFormatter.ofPattern("MM.dd HH:mm")
-        .withZone(java.time.ZoneId.of("Asia/Seoul")).format(post.submittedAt));
-    copy(box, "수집 근거 " + post.evidenceCount + "건");
-    copy(box, "체감 온도 · " + TEMP[post.feltTemp.ordinal()]);
-    copy(box, "체감 습도 · " + HUMID[post.feltHumidity.ordinal()]);
+    LinearLayout location = row();
+    add(box, location);
+    smallTag(location, siteName);
+    gap(box, 8);
+    add(box, txt(collectionDate + " · " + ResultText.slot(slotStartHour) + " 수집", 17, ink, true));
+    gap(box, 5);
+    copy(box, "제출 " + BOARD_SUBMITTED_AT.format(post.submittedAt)
+        + " · " + evidenceLabel(post.evidenceCount, post.photoUrl != null));
+
+    heading(box, "작성 내용");
+    TextView memo = txt(post.memo == null || post.memo.trim().isEmpty() ? "작성된 내용이 없어요." : post.memo,
+        16, ink, false);
+    memo.setLineSpacing(dp(4), 1);
+    add(card(box), memo);
+
+    heading(box, "체감 환경");
+    LinearLayout conditions = row();
+    conditions.setGravity(Gravity.TOP);
+    add(box, conditions);
+    addPostCondition(conditions, "체감 온도", TEMP[post.feltTemp.ordinal()]);
+    gap(conditions, 8);
+    addPostCondition(conditions, "체감 습도", HUMID[post.feltHumidity.ordinal()]);
+
+    gap(box, 8);
+    LinearLayout issueCard = card(box);
+    add(issueCard, txt("불편 유형", 12, muted, true));
+    gap(issueCard, 5);
     List<String> issues = new ArrayList<>();
     for (Issue issue : post.issues) issues.add(ResultText.issue(issue));
-    copy(box, "불편 유형 · " + String.join(", ", issues));
-    gap(box, 6);
-    add(box, txt(post.memo == null || post.memo.isEmpty() ? "(메모 없음)" : post.memo, 16, ink, false));
+    add(issueCard, txt(issues.isEmpty() ? "기록 없음" : String.join(" · ", issues), 15, ink, true));
+
+    AlertDialog dialog = sensorDialog("의견 자세히 보기", box);
     if (post.photoUrl != null) {
-      gap(box, 8);
+      heading(box, "현장 사진");
       TextView status = txt("사진을 불러오는 중…", 14, muted, false);
       add(box, status);
       ImageView image = new ImageView(this);
       image.setAdjustViewBounds(true);
       image.setMaxHeight(dp(260));
       image.setContentDescription("현장 사진 · 누르면 크게 보기");
+      image.setBackground(shape(WHITE, 14, false));
+      image.setClipToOutline(true);
+      image.setVisibility(View.GONE);
       image.setOnClickListener(v -> showPhoto(post.photoUrl));
       box.addView(image, -1, -2);
+      TextView enlarge = button("사진 크게 보기", false, () -> showPhoto(post.photoUrl));
+      enlarge.setVisibility(View.GONE);
+      LinearLayout.LayoutParams action = new LinearLayout.LayoutParams(-2, -2);
+      action.gravity = Gravity.END;
+      action.topMargin = dp(6);
+      box.addView(enlarge, action);
       PHOTO_IO.execute(() -> {
         android.graphics.Bitmap bitmap = null;
         try { bitmap = FeedbackPhotos.decode(FeedbackPhotos.download(post.photoUrl), 900); }
         catch (java.io.IOException ignored) {}
         android.graphics.Bitmap loaded = bitmap;
         runOnUiThread(() -> {
+          if (!dialog.isShowing()) return;
           if (loaded == null) { status.setText("사진을 불러오지 못했어요."); return; }
-          status.setText("사진을 누르면 크게 볼 수 있어요.");
+          status.setVisibility(View.GONE);
           image.setImageBitmap(loaded);
+          image.setVisibility(View.VISIBLE);
+          enlarge.setVisibility(View.VISIBLE);
         });
       });
     }
-    ScrollView scroll = new ScrollView(this);
-    scroll.addView(box);
-    new AlertDialog.Builder(this).setTitle("의견 자세히 보기").setView(scroll)
-        .setPositiveButton("닫기", null).show();
+    dialog.show();
+  }
+
+  private void addPostCondition(LinearLayout conditions, String label, String value) {
+    LinearLayout tile = column();
+    pad(tile, 13, 10);
+    tile.setBackground(shape(WHITE, 14, true));
+    add(tile, txt(label, 12, muted, true));
+    gap(tile, 6);
+    add(tile, txt(value, 18, ink, true));
+    weighted(conditions, tile);
   }
 
   /** 게시판 글 머리: "근거 1건 · 사진 1장". 사진은 근거·응답 수에 더하지 않는다 */

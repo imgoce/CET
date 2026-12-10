@@ -18,6 +18,8 @@ import java.util.concurrent.ThreadLocalRandom;
  */
 public final class PetCostumes {
     public static final long DRAW_COST = 30;
+    public static final int BUNDLE_DRAWS = 11;
+    public static final long BUNDLE_COST = 10 * DRAW_COST;
 
     private PetCostumes() {}
 
@@ -34,6 +36,30 @@ public final class PetCostumes {
             if (s == null || s < Costumes.MAX_STARS) out.add(code);
         }
         return out;
+    }
+
+    /** 남아 있는 첫 획득과 성급 상승의 합. */
+    public static int remainingDraws(Map<String, Integer> stars) {
+        int remaining = 0;
+        for (String code : candidates(stars)) {
+            Integer current = stars.get(code);
+            remaining += Costumes.MAX_STARS - (current == null ? -1 : current);
+        }
+        return remaining;
+    }
+
+    /** 현재 상태에서 다음 1회 뽑기의 스킨별 확률. */
+    public static Map<String, Double> costumeOdds(Map<String, Integer> stars) {
+        List<String> candidates = candidates(stars);
+        Map<String, Integer> sizes = new LinkedHashMap<>();
+        for (String code : candidates) sizes.merge(Costumes.rarity(code), 1, Integer::sum);
+        Map<String, Double> rarityOdds = rarityOdds(stars);
+        Map<String, Double> odds = new LinkedHashMap<>();
+        for (String code : Costumes.ALL) {
+            String rarity = Costumes.rarity(code);
+            odds.put(code, candidates.contains(code) ? rarityOdds.get(rarity) / sizes.get(rarity) : 0);
+        }
+        return odds;
     }
 
     /** 후보가 남은 등급만의 확률 (합 1). 후보가 없으면 빈 맵 */

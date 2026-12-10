@@ -60,6 +60,22 @@ public class PetCostumesTest {
     }
 
     @Test
+    public void 스킨별_확률은_3성을_제외하고_남은_등급에서_다시_나눈다() {
+        Map<String, Integer> stars = all(3);
+        stars.remove(Costumes.STAR);
+        stars.put("CAPTAIN", 0);
+        stars.put(Costumes.CROWN, 2);
+        Map<String, Double> odds = PetCostumes.costumeOdds(stars);
+
+        assertEquals(50, odds.size());
+        assertEquals(5.0 / 30 / 2, odds.get(Costumes.STAR), 0.000001);
+        assertEquals(5.0 / 30 / 2, odds.get("CAPTAIN"), 0.000001);
+        assertEquals(25.0 / 30, odds.get(Costumes.CROWN), 0.000001);
+        assertEquals(0, odds.get("ASTRONAUT"), 0);
+        assertEquals(8, PetCostumes.remainingDraws(stars));
+    }
+
+    @Test
     public void 계약서_예시_먹이56개로_첫뽑기() {
         PetCostumes.DrawResult r = PetCostumes.draw(16, 56, 0, Collections.emptyMap());
 

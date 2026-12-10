@@ -13,21 +13,24 @@ import android.view.View;
  * 앱의 성장 단계 그림(알·새끼·해츨링·성체)을 그대로 쓴다.
  */
 final class EvolutionView extends View {
-  static final long DURATION_MS = 3400;
+  static final int BACKGROUND_COLOR = 0xff2b2346;
+  private static final long DURATION_MS = 3400;
   private final PetArt art;
   private final int fromLevel, toLevel;
   private final String costume;
   private final int stars;
   private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
   private long startedAt;
+  private Runnable onComplete;
 
-  EvolutionView(Context c, int fromLevel, int toLevel, String costume, int stars) {
+  EvolutionView(Context c, int fromLevel, int toLevel, String costume, int stars, Runnable onComplete) {
     super(c);
     art = new PetArt(c);
     this.fromLevel = fromLevel;
     this.toLevel = toLevel;
     this.costume = costume;
     this.stars = stars;
+    this.onComplete = onComplete;
     setContentDescription("진화 장면");
   }
 
@@ -36,8 +39,7 @@ final class EvolutionView extends View {
     float t = Math.min(1f, (SystemClock.uptimeMillis() - startedAt) / (float) DURATION_MS);
     float w = getWidth(), h = getHeight(), cx = w / 2, feet = h * .80f, size = h * .78f;
     p.setShader(null);
-    p.setColor(0xff2b2346);
-    c.drawRoundRect(0, 0, w, h, 28, 28, p);
+    c.drawColor(BACKGROUND_COLOR);
     // 은은한 배경 빛
     float glow = t < .45f ? t / .45f : t < .6f ? 1 : 1 - (t - .6f) * 1.2f;
     p.setShader(new RadialGradient(cx, feet - size * .45f, h * .7f,
@@ -88,6 +90,10 @@ final class EvolutionView extends View {
       p.setAlpha(255);
     }
     art.setFlash(0);
+    if (t >= 1f && onComplete != null) {
+      post(onComplete);
+      onComplete = null;
+    }
     if (t < 1f || PetArt.hasStarEffect(toLevel, costume, stars)) postInvalidateOnAnimation();
   }
 }

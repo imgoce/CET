@@ -6,6 +6,7 @@ import com.opensrc.cet.analysis.SiteEnvironmentRules;
 import com.opensrc.cet.data.*;
 import com.opensrc.cet.db.TeamDb;
 import com.opensrc.cet.db.TeamDbError;
+import com.opensrc.cet.db.TeamDbErrorCode;
 import com.opensrc.cet.db.TeamDbResult;
 import com.opensrc.cet.map.SensorMapRepository;
 import com.opensrc.cet.pet.HungerReminder;
@@ -30,8 +31,7 @@ final class FieldStore {
   }
 
   interface Drawn {
-    /** 성공이면 error == null. rarity 는 SSR/SR/R, stars 는 이번 결과의 0~3성 */
-    void run(String costume, String rarity, int stars, String error);
+    void run(List<DrawResult.Drop> drops, String error);
   }
 
   /** 먹이 한 번의 결과. 성공이면 result != null */
@@ -282,6 +282,14 @@ final class FieldStore {
 
   // ---------- 먹이·뽑기·장착 (GR, CS) ----------
 
+  String petNickname() {
+    return account == null ? "우왕이" : account.getString("petNickname", "우왕이");
+  }
+
+  void setPetNickname(String name) {
+    if (account != null) account.edit().putString("petNickname", name).apply();
+  }
+
   // 먹이 탭은 대기 없이 바로 접수한다 (계약 r6.2 §11). 탭마다 새 requestId 를 만들어 순서대로 보내고,
   // 연결이 끊겨 응답을 못 받은 요청은 같은 ID 로 다시 보낸다(서버는 한 번만 반영).
   private final java.util.ArrayDeque<UUID> feedQueue = new java.util.ArrayDeque<>();
@@ -359,36 +367,58 @@ final class FieldStore {
     return true;
   }
 
-  void draw(Drawn done) {
-    UUID who = id;
-    db.drawCostume(
-        who,
-        pendingRequest("drawRequest"),
-        r -> {
-          if (!who.equals(id)) return;
-          if (r.ok || r.error == null || !r.error.retryable) account.edit().remove("drawRequest").apply();
-          if (!r.ok) {
-            done.run(null, null, 0, message(r.error));
-            return;
-          }
-          setPet(r.data.pet);
-          done.run(r.data.drawnCostume, r.data.rarity, r.data.starsAfter, null);
-        });
+  int pendingDrawCount() {
+    if (review != null || account == null) return 0;
+    if (account.contains("drawRequest")) return 1;
+    return account.contains("drawBundleRequest") ? PetCostumes.BUNDLE_DRAWS : 0;
   }
 
-  void sampleOutfit(Drawn done) {
-    if (review == null) throw new IllegalStateException("Test mode required");
+  void draw(boolean bundle, Drawn done) {
+    if (review != null) {
+      drawTestOutfits(bundle ? PetCostumes.BUNDLE_DRAWS : 1, done);
+      return;
+    }
+    int pending = pendingDrawCount();
+    if (pending != 0 && pending != (bundle ? PetCostumes.BUNDLE_DRAWS : 1)) {
+      done.run(null, "이전 뽑기 결과를 먼저 확인해 주세요.");
+      return;
+    }
+    UUID who = id;
+    String key = bundle ? "drawBundleRequest" : "drawRequest";
+    UUID request = pendingRequest(key);
+    TeamDb.Callback<DrawResult> callback = r -> {
+      if (!who.equals(id)) return;
+      if (r.ok || r.error == null
+          || (!r.error.retryable && r.error.code != TeamDbErrorCode.DB_UNAVAILABLE)) {
+        account.edit().remove(key).apply();
+      }
+      if (!r.ok) {
+        done.run(null, message(r.error));
+        return;
+      }
+      setPet(r.data.pet);
+      done.run(r.data.drops, null);
+    };
+    if (bundle) db.drawCostumeBundle(who, request, callback);
+    else db.drawCostume(who, request, callback);
+  }
+
+  private void drawTestOutfits(int count, Drawn done) {
     Set<String> owned = new HashSet<>(review.prefs.getStringSet("outfits", Collections.emptySet()));
     List<String> remaining = new ArrayList<>(Costumes.ALL);
     remaining.removeAll(owned);
-    if (remaining.isEmpty()) {
-      done.run(null, null, 0, "테스트 의상을 모두 모았어요.");
+    if (remaining.size() < count) {
+      done.run(null, remaining.isEmpty() ? "테스트 의상을 모두 모았어요." : "10+1회 뽑기 후보가 부족해요.");
       return;
     }
-    String code = remaining.get(java.util.concurrent.ThreadLocalRandom.current().nextInt(remaining.size()));
-    owned.add(code);
+    Collections.shuffle(remaining, java.util.concurrent.ThreadLocalRandom.current());
+    List<DrawResult.Drop> drops = new ArrayList<>(count);
+    for (String code : remaining.subList(0, count)) {
+      owned.add(code);
+      drops.add(new DrawResult.Drop(code, Costumes.rarity(code), 0));
+    }
     review.prefs.edit().putStringSet("outfits", owned).apply();
-    done.run(code, Costumes.rarity(code), 0, null);
+    done.run(drops, null);
   }
 
   void equip(String code, Done done) {
@@ -567,6 +597,8 @@ final class FieldStore {
         return "성체가 되는 Lv.16에 열려요.";
       case ALL_OWNED:
         return "코스튬을 모두 모았어요.";
+      case DRAW_BUNDLE_UNAVAILABLE:
+        return "10+1회 뽑기 후보가 부족해요.";
       case NOT_OWNED:
         return "보유하지 않은 코스튬이에요.";
       case FEEDBACK_EXISTS: return "이 시간대에는 이미 의견을 등록했어요.";

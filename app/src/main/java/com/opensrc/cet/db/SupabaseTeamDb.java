@@ -14,6 +14,7 @@ import com.opensrc.cet.data.FeedbackInput;
 import com.opensrc.cet.data.FeedbackResult;
 import com.opensrc.cet.data.FeedbackSlots;
 import com.opensrc.cet.data.FeedbackBoard;
+import com.opensrc.cet.data.FeedbackFeed;
 import com.opensrc.cet.data.FieldQuests;
 import com.opensrc.cet.data.QuestPrompt;
 import com.opensrc.cet.data.Ranking;
@@ -232,6 +233,20 @@ public final class SupabaseTeamDb implements TeamDb {
                 json -> withSummary(TeamDbJson.feedbackBoard(json, photoPublicUrl), sensorNo, slotStartHour), callback);
     }
 
+    @Override
+    public void getFeedbackFeed(Integer sensorNo, Integer slotStartHour, boolean ascending,
+                                FeedbackFeed.Entry after, Callback<FeedbackFeed> callback) {
+        call("get_feedback_feed", params -> params
+                .put("p_sensor_no", sensorNo == null ? JSONObject.NULL : sensorNo)
+                .put("p_slot_start_hour", slotStartHour == null ? JSONObject.NULL : slotStartHour)
+                .put("p_ascending", ascending)
+                .put("p_after_date", after == null ? JSONObject.NULL : after.collectionDate.toString())
+                .put("p_after_hour", after == null ? JSONObject.NULL : after.slotStartHour)
+                .put("p_after_submitted_at", after == null ? JSONObject.NULL : after.post.submittedAt.toString())
+                .put("p_after_id", after == null ? JSONObject.NULL : after.post.feedbackId.toString()),
+                json -> TeamDbJson.feedbackFeed(json, photoPublicUrl), callback);
+    }
+
     /**
      * 게시판 summary: 같은 스냅샷의 분석 입력을 ⑤ aggregateSites(SiteResults.aggregate)에 넣고
      * 요청한 센서·시간대 한 칸을 고른다. 날짜 필터는 분석 입력에 적용하지 않는다 (계약서 §12).
@@ -285,6 +300,13 @@ public final class SupabaseTeamDb implements TeamDb {
         call("draw_costume", params -> params
                 .put("p_user_id", userId.toString())
                 .put("p_request_id", requestId.toString()), TeamDbJson::drawResult, callback);
+    }
+
+    @Override
+    public void drawCostumeBundle(UUID userId, UUID requestId, Callback<DrawResult> callback) {
+        call("draw_costume_bundle", params -> params
+                .put("p_user_id", userId.toString())
+                .put("p_request_id", requestId.toString()), TeamDbJson::drawBundleResult, callback);
     }
 
     @Override

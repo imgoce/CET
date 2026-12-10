@@ -10,22 +10,47 @@
         android:layout_height="wrap_content"
         android:orientation="vertical"
         android:paddingStart="16dp"
-        android:paddingTop="8dp"
+        android:paddingTop="16dp"
         android:paddingEnd="16dp"
         android:paddingBottom="24dp">
 
-        <TextView
-            android:id="@+id/detail_title"
-            android:layout_width="wrap_content"
+        <LinearLayout
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:textAppearance="?attr/textAppearanceTitleLarge"
-            tools:text="sensor 07 · 수업용" />
+            android:gravity="center_vertical">
+
+            <TextView
+                android:id="@+id/detail_title"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:textColor="@color/cbnu_ink"
+                android:textSize="24sp"
+                android:textStyle="bold"
+                tools:text="센서 7 · 수업용" />
+
+            <TextView
+                android:id="@+id/detail_close"
+                android:layout_width="wrap_content"
+                android:layout_height="48dp"
+                android:layout_marginStart="8dp"
+                android:background="@drawable/results_outline_action"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:paddingHorizontal="14dp"
+                android:text="@string/results_close"
+                android:textColor="@color/cbnu_primary"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+        </LinearLayout>
 
         <TextView
             android:id="@+id/detail_period"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:textAppearance="?attr/textAppearanceBodySmall"
+            android:textColor="@color/cbnu_muted"
             tools:text="11/18 ~ 12/1 · 최근 14일" />
 
         <TextView
@@ -33,15 +58,19 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="16dp"
             android:text="@string/results_detail_table"
-            android:textAppearance="?attr/textAppearanceTitleSmall" />
+            android:textColor="@color/cbnu_ink"
+            android:textSize="17sp"
+            android:textStyle="bold" />
 
         <!-- r4: 시간대가 8개(00~24시)라 표를 가로로 넘겨 본다 -->
         <HorizontalScrollView
             android:id="@+id/detail_table_scroll"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:fillViewport="true">
+            android:layout_marginTop="8dp"
+            android:background="@drawable/results_card_surface"
+            android:fillViewport="true"
+            android:padding="8dp">
 
             <TableLayout
                 android:id="@+id/detail_table"
@@ -54,12 +83,15 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="16dp"
             android:text="@string/results_detail_chart"
-            android:textAppearance="?attr/textAppearanceTitleSmall" />
+            android:textColor="@color/cbnu_ink"
+            android:textSize="17sp"
+            android:textStyle="bold" />
 
         <com.opensrc.cet.results.SlotChartView
             android:id="@+id/detail_chart"
             android:layout_width="match_parent"
             android:layout_height="240dp"
-            android:layout_marginTop="8dp" />
+            android:layout_marginTop="8dp"
+            android:background="@drawable/results_card_surface" />
     </LinearLayout>
 </androidx.core.widget.NestedScrollView>

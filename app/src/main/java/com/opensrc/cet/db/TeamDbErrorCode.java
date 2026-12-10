@@ -32,6 +32,7 @@ public enum TeamDbErrorCode {
     LEVEL_LOCKED,
     /** 4종 모두 보유 */
     ALL_OWNED,
+    DRAW_BUNDLE_UNAVAILABLE,
     /** 보유하지 않은 장식을 착용하려 함 */
     NOT_OWNED
 }

@@ -13,7 +13,8 @@ final class PreviewScan {
   long startClock;
   Instant wall;
   int tick, completed;
-  String result = "아직 완료된 구간이 없어요.";
+  List<Integer> recentSensors = Collections.emptyList();
+  Integer recentNearestSensor;
   final List<Measurement> visible = new ArrayList<>();
 
   void start(boolean silentMode, int nearestSensor) {
@@ -25,14 +26,14 @@ final class PreviewScan {
     tick = 0;
     completed = 0;
     visible.clear();
-    result = "첫 구간의 신호를 기다리고 있어요.";
+    recentSensors = Collections.emptyList();
+    recentNearestSensor = null;
   }
 
   void stop() {
     if (active) {
       update();
       active = false;
-      result += "\n수집 중지 · 남은 미완료 구간은 제외했어요.";
     }
   }
 
@@ -40,7 +41,8 @@ final class PreviewScan {
     active = false;
     visible.clear();
     completed = tick = 0;
-    result = "아직 완료된 구간이 없어요.";
+    recentSensors = Collections.emptyList();
+    recentNearestSensor = null;
   }
 
   void update() {
@@ -70,10 +72,12 @@ final class PreviewScan {
       }
       tick++;
       if (tick % 10 == 0) {
-        result = "구간 " + (tick / 10) + " 완료 · 유효 신호 없음";
+        recentSensors = new ArrayList<>();
+        recentNearestSensor = null;
         for (Measurement m : visible) {
+          recentSensors.add(m.sensorNo);
           if (m.sensorNo == nearestSensor) {
-            result = "구간 " + (tick / 10) + " 완료 · 가까운 센서 " + nearestSensor;
+            recentNearestSensor = nearestSensor;
             onReading.accept(m);
           }
         }

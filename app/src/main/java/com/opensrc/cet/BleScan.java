@@ -85,6 +85,7 @@ final class BleScan {
   final Map<Integer, String> names = new HashMap<>();
   /** 이번 수집에서 전송한 측정 수와, 그중 서버가 개인 기여로 승인한 수 */
   int sentCount, creditedCount;
+  private final Set<UUID> sessionCollections = new HashSet<>();
   /** 마지막 유효 패킷을 받은 시각 (EX-3 30초 미수신 안내) */
   long lastSignal;
 
@@ -92,7 +93,8 @@ final class BleScan {
   int completed;
   long windowStartClock;
   Instant windowStart;
-  String result = "아직 완료된 구간이 없어요.";
+  List<Integer> recentSensors = Collections.emptyList();
+  Integer recentNearestSensor;
   String transfer = "";
   String problem;
   private BluetoothLeScanner scanner;
@@ -201,7 +203,10 @@ final class BleScan {
     completed = 0;
     sentCount = 0;
     creditedCount = 0;
-    result = "첫 구간의 신호를 기다리고 있어요.";
+    sessionCollections.clear();
+    recentSensors = Collections.emptyList();
+    recentNearestSensor = null;
+    transfer = "";
     ScanSettings settings =
         new ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build();
     try {
@@ -229,7 +234,6 @@ final class BleScan {
           int state = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR);
           if (active && (state == BluetoothAdapter.STATE_TURNING_OFF || state == BluetoothAdapter.STATE_OFF)) {
             stopInternal();
-            result += "\n블루투스가 꺼져 수집을 멈췄어요. 남은 미완료 구간은 제외했어요.";
             problem = "블루투스가 꺼져 수집을 멈췄어요. 블루투스를 켠 뒤 다시 시작해 주세요.";
             host.changed();
           }
@@ -245,7 +249,6 @@ final class BleScan {
   void stop() {
     if (!active) return;
     stopInternal();
-    result += "\n수집 중지 · 남은 미완료 구간은 제외했어요.";
   }
 
   @SuppressWarnings("MissingPermission")
@@ -361,19 +364,20 @@ final class BleScan {
     }
     buffer.removeIf(m -> m.collectedAt.isBefore(closedAt));
     completed++;
-    int number = completed;
     Location fix = host.fix();
     Optional<CollectionWindowSelector.Selection<Measurement>> picked =
         selector.select(start, closedAt, window,
             (sensor, measuredAt) -> credited.contains(key(sensor, measuredAt)),
             fix == null ? null : fix.getLatitude(), fix == null ? null : fix.getLongitude(),
             host.sites());
-    // 펫은 반복 광고여도 실제 수신값으로 갱신한다 (§10). 업로드 응답을 기다리지 않는다.
-    if (picked.isPresent()) picked.get().petObservation().ifPresent(host::observed);
     TreeSet<Integer> heard = new TreeSet<>();
     for (Measurement m : window) heard.add(m.sensorNo);
+    recentSensors = new ArrayList<>(heard);
+    Optional<Measurement> observation = picked.flatMap(CollectionWindowSelector.Selection::petObservation);
+    recentNearestSensor = observation.map(m -> m.sensorNo).orElse(null);
+    // 펫은 반복 광고여도 실제 수신값으로 갱신한다 (§10). 업로드 응답을 기다리지 않는다.
+    observation.ifPresent(host::observed);
     if (!picked.isPresent() || heard.isEmpty()) {
-      result = "구간 " + number + " 완료 · 유효 신호 없음";
       host.changed();
       return;
     }
@@ -390,25 +394,9 @@ final class BleScan {
       }
     }
     if (fresh.isEmpty() && resubmit == null) {
-      result = "구간 " + number + " 완료 · 새 측정 없음 (센서 " + join(heard) + " 수신 중)";
       host.changed();
       return;
     }
-    StringBuilder text = new StringBuilder("구간 " + number + " 완료 · 전송 센서 ");
-    List<Measurement> all = new ArrayList<>(fresh);
-    if (resubmit != null) all.add(resubmit);
-    for (int i = 0; i < all.size(); i++) {
-      if (i > 0) text.append(", ");
-      text.append(all.get(i).sensorNo);
-    }
-    if (candidate != null) {
-      text.append("\n가장 가까운 수집 지점 · 센서 ").append(candidate).append(" (서버 승인 대기)");
-    } else if (fix == null) {
-      text.append("\n현재 위치를 확인할 수 없어 환경값만 저장해요.");
-    } else {
-      text.append("\n새 기여 후보 없음 · 표본만 저장해요.");
-    }
-    result = text.toString();
     UUID user = host.userId();
     if (user == null) {
       host.changed();
@@ -420,12 +408,16 @@ final class BleScan {
     for (Measurement m : fresh) {
       sent.put(key(m.sensorNo, m.measuredAt), null);   // 공용 결과가 오기 전에도 다시 보내지 않는다
       sentCount++;
-      uploader.submit(new CollectionInput(UUID.randomUUID(), user, windowId, start, candidate, m,
+      UUID collection = UUID.randomUUID();
+      sessionCollections.add(collection);
+      uploader.submit(new CollectionInput(collection, user, windowId, start, candidate, m,
           PublicRoute.UPLOADED, null), device, this::onUpload);
     }
     if (resubmit != null) {
       PendingCollection first = sent.get(key(resubmit.sensorNo, resubmit.measuredAt));
-      uploader.submitPublished(new CollectionInput(UUID.randomUUID(), user, windowId, start, candidate,
+      UUID collection = UUID.randomUUID();
+      sessionCollections.add(collection);
+      uploader.submitPublished(new CollectionInput(collection, user, windowId, start, candidate,
           resubmit, first.route, first.publicId), device, first.route, first.publicId, this::onUpload);
     }
     host.changed();
@@ -435,53 +427,47 @@ final class BleScan {
     return sensor + "@" + measuredAt;
   }
 
-  private static String join(Collection<Integer> numbers) {
-    StringBuilder s = new StringBuilder();
-    for (int n : numbers) {
-      if (s.length() > 0) s.append(", ");
-      s.append(n);
-    }
-    return s.toString();
-  }
-
   /** 전송 결과. "저장"(표본 전송 완료)과 "기여 인정"(서버 승인)을 구분해 보여 준다 */
   private void onUpload(PendingCollection record, CollectionUploader.Outcome outcome,
       CollectionResult r, String error) {
     Measurement m = record.draft.measurement;
     int sensor = m.sensorNo;
     String k = key(sensor, m.measuredAt);
+    boolean currentSession = sessionCollections.contains(record.draft.collectionId);
+    String status;
     switch (outcome) {
       case SAVED:
         // 팀 DB 까지 저장된 측정의 공용 경로를 기억해 두면, 나중에 후보가 될 때 공용 재전송 없이 기여를 신청한다
         if (sent.containsKey(k)) sent.put(k, record);
         if (r != null && r.credited) {
           credited.add(k);
-          if (!r.replayed) creditedCount++;
-          transfer = "센서 " + sensor + " 저장 · 기여 인정 (서버 승인)";
-        } else {
-          transfer = "센서 " + sensor + " 표본 저장 완료 · 기여 아님";
+          if (currentSession && !r.replayed) creditedCount++;
         }
+        status = "";
         if (r != null && record.draft.userId.equals(host.userId())) host.credited(r);
         break;
       case QUEUED_PUBLIC:
-        transfer = "센서 " + sensor + " 전송 대기 · 기기에 보관했어요";
+        status = "센서 " + sensor + " · 전송 대기";
         break;
       case PUBLIC_UNKNOWN:
-        transfer = "센서 " + sensor + " 공용 저장 확인 필요 · 자동 재전송 보류";
+        status = "센서 " + sensor + " · 저장 확인 필요";
         break;
       case PUBLIC_INPUT_ERROR:
-        transfer = "센서 " + sensor + " 측정값 오류 · 이 기록은 제외했어요";
+        status = "센서 " + sensor + " · 측정값 오류";
         break;
       case QUEUED_TEAM_DB:
-        transfer = "센서 " + sensor + " 팀 DB 연결 실패 · 기기에 보관 후 재시도";
+        status = "센서 " + sensor + " · 저장 대기";
         break;
       case REJECTED:
-        transfer = "센서 " + sensor + " 저장 거절" + (error == null ? "" : " · " + error);
+        status = "센서 " + sensor + " · 저장 거절";
         break;
       case EXPIRED:
-        transfer = "24시간이 지난 미완료 기록(센서 " + sensor + ")을 폐기했어요 · 보상 없음";
+        status = "센서 " + sensor + " · 전송 기한 만료";
         break;
+      default:
+        throw new AssertionError(outcome);
     }
+    if (currentSession) transfer = status;
     host.changed();
   }
 }

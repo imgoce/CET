@@ -2,6 +2,8 @@ package com.opensrc.cet;
 
 import android.content.Context;
 import android.graphics.Canvas;
+import android.graphics.ColorMatrix;
+import android.graphics.ColorMatrixColorFilter;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RadialGradient;
@@ -30,6 +32,7 @@ final class PetArt {
   private final Context context;
   private int loadedOutfit;
   private Drawable dressed;
+  private final boolean grayscaleCostume;
   /** 진화 컷신용 흰 빛 덮기 0~1 */
   private float flash;
 
@@ -38,6 +41,10 @@ final class PetArt {
   }
 
   PetArt(Context context) {
+    this(context, false);
+  }
+
+  PetArt(Context context, boolean grayscaleCostume) {
     stages = new Drawable[] {
         context.getDrawable(R.drawable.uwang_egg),
         context.getDrawable(R.drawable.uwang_child),
@@ -45,6 +52,13 @@ final class PetArt {
         context.getDrawable(R.drawable.uwang_base)
     };
     this.context = context;
+    this.grayscaleCostume = grayscaleCostume;
+  }
+
+  static ColorMatrixColorFilter grayscaleCostumeFilter() {
+    ColorMatrix matrix = new ColorMatrix();
+    matrix.setSaturation(0);
+    return new ColorMatrixColorFilter(matrix);
   }
 
   static int costumeResource(String code) {
@@ -161,6 +175,10 @@ final class PetArt {
     }
     if (loadedOutfit != outfit) {
       dressed = outfit == 0 ? null : context.getDrawable(outfit);
+      if (dressed != null && grayscaleCostume) {
+        dressed = dressed.mutate();
+        dressed.setColorFilter(grayscaleCostumeFilter());
+      }
       loadedOutfit = outfit;
     }
     if (dressed == null) {

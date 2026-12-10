@@ -1,11 +1,16 @@
 package com.opensrc.cet;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.res.ColorStateList;
 import android.graphics.Typeface;
 import android.graphics.drawable.*;
 import android.view.*;
 import android.widget.*;
+import java.util.List;
+import java.util.Objects;
+import java.util.function.Consumer;
+import java.util.function.Function;
 
 class Ui extends Activity {
   int ink, primary, paper, muted, lineColor, errorColor;
@@ -63,6 +68,49 @@ class Ui extends Activity {
         v,
         group.getOrientation() == LinearLayout.VERTICAL ? 1 : dp(size),
         group.getOrientation() == LinearLayout.VERTICAL ? dp(size) : 1);
+  }
+
+  void addReadingDivider(LinearLayout content) {
+    gap(content, 12);
+    View divider = new View(this);
+    divider.setBackgroundColor(lineColor);
+    content.addView(divider, -1, dp(1));
+    gap(content, 12);
+  }
+
+  AlertDialog sensorDialog(String title, LinearLayout content) {
+    pad(content, 24, 12);
+    ScrollView scroll = new ScrollView(this);
+    scroll.addView(content);
+    AlertDialog dialog = new AlertDialog.Builder(this).setTitle(title)
+        .setView(scroll).setPositiveButton("닫기", null).create();
+    dialog.getWindow().setBackgroundDrawable(shape(paper, 20, false));
+    return dialog;
+  }
+
+  <T> void showSensorChoices(String title, List<T> choices, Function<T, String> label, Consumer<T> select) {
+    showSensorChoices(title, choices, null, label, select);
+  }
+
+  <T> void showSensorChoices(String title, List<T> choices, T selected,
+                             Function<T, String> label, Consumer<T> select) {
+    LinearLayout content = column();
+    AlertDialog dialog = sensorDialog(title, content);
+    for (T choice : choices) {
+      if (content.getChildCount() > 0) gap(content, 6);
+      TextView item = button(label.apply(choice), false, () -> {
+        dialog.dismiss();
+        select.accept(choice);
+      });
+      item.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+      if (Objects.equals(selected, choice)) {
+        item.setSelected(true);
+        item.setBackground(new RippleDrawable(ColorStateList.valueOf(getColor(R.color.cbnu_ripple)),
+            shape(0xfff8e8ef, 14, true), null));
+      }
+      add(content, item);
+    }
+    dialog.show();
   }
 
   TextView txt(String s, int sp, int color, boolean bold) {

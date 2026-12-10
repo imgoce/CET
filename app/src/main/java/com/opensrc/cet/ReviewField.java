@@ -2,6 +2,11 @@ package com.opensrc.cet;
 
 import android.content.SharedPreferences;
 import com.opensrc.cet.data.MapMarker;
+import com.opensrc.cet.data.BoardPost;
+import com.opensrc.cet.data.FeedbackFeed;
+import com.opensrc.cet.data.FeltHumidity;
+import com.opensrc.cet.data.FeltTemp;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -75,6 +80,37 @@ final class ReviewField {
     out.sort(Comparator.comparing((Post p) -> p.day).reversed()
         .thenComparing(p -> p.at, Comparator.reverseOrder()));
     return out;
+  }
+
+  FeedbackFeed feed(Integer sensorFilter, Integer hourFilter, boolean ascending) {
+    List<FeedbackFeed.Entry> entries = new ArrayList<>();
+    for (int sensor : SENSORS) {
+      if (sensorFilter != null && sensor != sensorFilter) continue;
+      for (int hour : HOURS) {
+        if (hourFilter != null && hour != hourFilter) continue;
+        for (Post sample : posts(sensor, hour)) {
+          String[] lines = sample.text.split("\n", 2);
+          String[] feelings = lines[0].split(" · ", 3);
+          FeltTemp temperature = feelings[0].equals("더워요") ? FeltTemp.HOT
+              : feelings[0].equals("추워요") ? FeltTemp.COLD : FeltTemp.OK;
+          String humidity = feelings.length > 1 ? feelings[1] : "";
+          FeltHumidity moisture = humidity.equals("습해요") ? FeltHumidity.HUMID
+              : humidity.equals("건조해요") ? FeltHumidity.DRY : FeltHumidity.OK;
+          String key = sensor + ":" + hour + ":" + sample.at;
+          BoardPost post = new BoardPost(UUID.nameUUIDFromBytes(key.getBytes(StandardCharsets.UTF_8)),
+              sample.at, sample.evidence, temperature, moisture, sample.issues,
+              lines.length > 1 ? lines[1] : null);
+          entries.add(new FeedbackFeed.Entry(sensor, "센서 " + sensor, sample.day, hour, post));
+        }
+      }
+    }
+    Comparator<FeedbackFeed.Entry> order = Comparator
+        .comparing((FeedbackFeed.Entry entry) -> entry.collectionDate)
+        .thenComparingInt(entry -> entry.slotStartHour)
+        .thenComparing(entry -> entry.post.submittedAt)
+        .thenComparing(entry -> entry.post.feedbackId);
+    entries.sort(ascending ? order : order.reversed());
+    return new FeedbackFeed(entries, false);
   }
 
   String submit(int sensor, int hour, String text, boolean uncomfortable, List<Issue> issues) {
