@@ -545,19 +545,27 @@ public final class MainActivity extends FieldPages
   private void bindBottomNavigation() {
     LinearLayout navigation = findViewById(R.id.home_navigation);
     navigation.setVisibility(View.VISIBLE);
-    addNavigationAction(navigation, "홈", R.drawable.ic_home,
+    navigation.removeAllViews();
+    // 제스처 막대·버튼 내비게이션 영역만큼 아래(가로 모드는 좌우) 여백을 준다
+    SystemBars.padForNavigationBar(navigation);
+    addNavigationAction(navigation, "홈", R.drawable.ic_home, "home".equals(screen),
         "home".equals(screen) ? this::closeSensorPanel : this::openHome);
     gap(navigation, 6);
-    addNavigationAction(navigation, "센서", R.drawable.ic_sensor, () -> go("scan"))
+    addNavigationAction(navigation, "센서", R.drawable.ic_sensor, "scan".equals(screen), () -> go("scan"))
         .setContentDescription("센서 수집 열기");
     gap(navigation, 6);
-    addNavigationAction(navigation, "펫", R.drawable.ic_pet, () -> go("pet"));
+    addNavigationAction(navigation, "펫", R.drawable.ic_pet, "pet".equals(screen), () -> go("pet"));
   }
 
-  private TextView addNavigationAction(LinearLayout navigation, String label, int icon, Runnable action) {
-    TextView item = button(label, false, action);
+  /** 현재 화면의 탭은 채운 색(흰 글자·흰 아이콘)으로 표시하고, 다시 눌러도 다른 동작을 하지 않게 둔다 */
+  private TextView addNavigationAction(LinearLayout navigation, String label, int icon, boolean selected,
+                                       Runnable action) {
+    TextView item = button(label, selected, action);
     item.setCompoundDrawablesWithIntrinsicBounds(0, icon, 0, 0);
+    item.setCompoundDrawableTintList(android.content.res.ColorStateList.valueOf(selected ? WHITE : primary));
     item.setCompoundDrawablePadding(dp(2));
+    item.setSelected(selected);
+    androidx.core.view.ViewCompat.setStateDescription(item, selected ? "현재 화면" : null);
     weighted(navigation, item);
     return item;
   }
