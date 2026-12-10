@@ -221,6 +221,23 @@ public class SupabaseTeamDbTest {
         assertTrue(new JSONObject(http.body).isNull("p_costume"));
     }
 
+    @Test
+    public void drawCostume_등급과_성급을_읽는다() throws Exception {
+        http.response = new HttpTransport.Response(200, "{\"pet\": {\"level\": 16, \"stage\": \"ADULT\", \"progress\": 0,"
+                + " \"drawCount\": 2, \"foodBalance\": 26, \"nextDrawCost\": 30, \"ownedCostumes\": [\"STAR\", \"SPROUT\"],"
+                + " \"costumeStars\": {\"STAR\": 1}, \"equippedCostume\": \"STAR\"},"
+                + " \"drawnCostume\": \"STAR\", \"rarity\": \"SSR\", \"starsAfter\": 1, \"spentFood\": 30, \"replayed\": false}");
+        TeamDbResult<com.opensrc.cet.data.DrawResult> r =
+                await(cb -> db(false).drawCostume(UUID.randomUUID(), UUID.randomUUID(), cb));
+
+        assertTrue(r.ok);
+        assertEquals("SSR", r.data.rarity);
+        assertEquals(1, r.data.starsAfter);
+        assertEquals(30, r.data.pet.nextDrawCost);
+        assertEquals(1, r.data.pet.stars("STAR"));
+        assertEquals(0, r.data.pet.stars("SPROUT")); // 성급 기록이 없으면 0성
+    }
+
     // ── v1.5.1-r3 §09·§12 피드백 ──────────────────────────────────
 
     @Test

@@ -65,7 +65,7 @@ public class SupabaseTeamDbLiveTest {
                 .put("p_request_id", UUID.randomUUID().toString()).put("p_nickname", nickname), TeamDbJson::userState));
         assertEquals(0, user.pet.foodBalance);
 
-        // 2. 한 일반 센서에서 같은 KST 3시간대(12~15시)에 30개 구간을 인정받는다 → 첫 2 + 5회 보상 6 = 8
+        // 2. 한 일반 센서에서 같은 KST 3시간대(12~15시)에 30개 구간을 인정받는다 → 첫 5 + 5회 보상 6×3 = 23 (r6.2)
         //    commit_collection 은 수집 시각을 현재와 비교하지 않으므로 아무 때나 실행할 수 있다.
         LocalDate today = LocalDate.now(ZoneId.of("Asia/Seoul"));
         Instant base = today.atTime(12, 0).atZone(ZoneId.of("Asia/Seoul")).toInstant()
@@ -84,15 +84,15 @@ public class SupabaseTeamDbLiveTest {
             assumeTrue("sensor 20 이 지금 음영지역이라 시연 숫자가 달라짐 → 건너뜀", !last.isShadowBefore);
             assertTrue("구간 " + k + " 기여 인정", last.credited);
         }
-        assertEquals(8, last.foodBalance);
+        assertEquals(23, last.foodBalance);
 
-        // 3. 같은 수집 재전송 → 그대로 8
+        // 3. 같은 수집 재전송 → 그대로 23
         final CollectionInput again = firstInput;
         CollectionResult replay = ok(db.invoke("commit_collection", p -> p
                 .put("p_input", TeamDbJson.collectionInput(again)).put("p_test", false), TeamDbJson::collectionResult));
         assertTrue(replay.replayed);
 
-        // 4. 시간대 조회 → 12시대 근거 30건, 제출 가능, 예상 12개
+        // 4. 시간대 조회 → 12시대 근거 30건, 제출 가능, 예상 20개(사진 30개)
         FeedbackSlots slots = ok(db.invoke("get_feedback_slots", p -> p
                 .put("p_user_id", user.userId.toString()).put("p_sensor_no", 20), TeamDbJson::feedbackSlots));
         assertEquals(today, slots.collectionDate);
@@ -100,41 +100,41 @@ public class SupabaseTeamDbLiveTest {
         assertEquals(12, noon.slotStartHour);
         assertEquals(30, noon.evidenceCount);
         assertTrue(noon.canSubmit);
-        assertEquals(12, noon.previewFood);
-        assertEquals(14, noon.previewFoodWithPhoto);   // r4: 사진 한 장 +2
+        assertEquals(20, noon.previewFood);
+        assertEquals(30, noon.previewFoodWithPhoto);   // r6.2: 사진 한 장이면 30
 
-        // 5. 피드백 제출 → 12개, 잔액 20, 응답 수 +1
+        // 5. 피드백 제출 → 20개, 잔액 43, 응답 수 +1
         FeedbackInput fb = new FeedbackInput(UUID.randomUUID(), user.userId, 20, today, 12,
                 FeltTemp.HOT, FeltHumidity.OK, Collections.singletonList(Issue.NO_SHADE), null);
         FeedbackResult feedback = ok(db.invoke("submit_feedback", p -> p
                 .put("p_input", TeamDbJson.feedbackInput(fb)), TeamDbJson::feedbackResult));
         assertEquals(30, feedback.evidenceCount);
-        assertEquals(12, feedback.awardedFood);
-        assertEquals(20, feedback.foodBalance);
+        assertEquals(20, feedback.awardedFood);
+        assertEquals(43, feedback.foodBalance);
         assertEquals(feedback.responseBefore + 1, feedback.responseAfter);
 
         // 6. 같은 피드백 재전송 → 처음 결과, 같은 묶음에 새 UUID → FEEDBACK_EXISTS
         FeedbackResult fbReplay = ok(db.invoke("submit_feedback", p -> p
                 .put("p_input", TeamDbJson.feedbackInput(fb)), TeamDbJson::feedbackResult));
         assertTrue(fbReplay.replayed);
-        assertEquals(20, fbReplay.foodBalance);
+        assertEquals(43, fbReplay.foodBalance);
         FeedbackInput dup = new FeedbackInput(UUID.randomUUID(), user.userId, 20, today, 12,
                 FeltTemp.OK, FeltHumidity.OK, Collections.singletonList(Issue.NONE), null);
         TeamDbResult<FeedbackResult> exists = db.invoke("submit_feedback", p -> p
                 .put("p_input", TeamDbJson.feedbackInput(dup)), TeamDbJson::feedbackResult);
         assertEquals(TeamDbErrorCode.FEEDBACK_EXISTS, exists.error.code);
 
-        // 7. 다른 폰에서 같은 닉네임으로 접속 → 20
+        // 7. 다른 폰에서 같은 닉네임으로 접속 → 43
         UserState other = ok(db.invoke("login_by_nickname", p -> p.put("p_nickname", nickname), TeamDbJson::userState));
         assertEquals(user.userId, other.userId);
-        assertEquals(20, other.pet.foodBalance);
+        assertEquals(43, other.pet.foodBalance);
 
         // 8. 먹이 주기, 랭킹, 조회
         FeedResult feed = ok(db.invoke("feed_pet", p -> p.put("p_user_id", user.userId.toString())
                 .put("p_request_id", UUID.randomUUID().toString()), TeamDbJson::feedResult));
-        assertEquals(19, feed.pet.foodBalance);
+        assertEquals(42, feed.pet.foodBalance);
 
-        // 8-1. r4 사진 글: 15시대 근거 1건 → 3 + 사진 2 = 5개. 같은 UUID 재전송은 글·사진·보상 1번
+        // 8-1. 사진 글: 15시대 근거 1건 → 사진 한 장 30개. 같은 UUID 재전송은 글·사진·보상 1번
         Instant late = today.atTime(15, 0).atZone(ZoneId.of("Asia/Seoul")).toInstant()
                 .plusSeconds(60L * new java.util.Random().nextInt(150));
         Measurement m15 = new Measurement(20, "B8:27:EB:00:00:20", late, late.plusSeconds(2),
@@ -154,13 +154,13 @@ public class SupabaseTeamDbLiveTest {
         FeedbackResult photoResult = ok(db.invoke("submit_feedback", p -> p
                 .put("p_input", TeamDbJson.feedbackInput(withPhoto)), TeamDbJson::feedbackResult));
         assertEquals(1, photoResult.evidenceCount);
-        assertEquals(5, photoResult.awardedFood);
-        assertEquals(24, photoResult.foodBalance);
+        assertEquals(30, photoResult.awardedFood);
+        assertEquals(72, photoResult.foodBalance);
         assertEquals(photoResult.responseBefore + 1, photoResult.responseAfter);   // 사진은 응답 수에 더하지 않는다
         FeedbackResult photoReplay = ok(db.invoke("submit_feedback", p -> p
                 .put("p_input", TeamDbJson.feedbackInput(withPhoto)), TeamDbJson::feedbackResult));
         assertTrue(photoReplay.replayed);
-        assertEquals(24, photoReplay.foodBalance);
+        assertEquals(72, photoReplay.foodBalance);
         //    게시된 사진은 지울 수 없다
         TeamDbResult<Boolean>[] deleted = new TeamDbResult[1];
         db.deleteFeedbackPhoto(photoKey, r -> deleted[0] = r);

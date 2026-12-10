@@ -132,6 +132,16 @@ final class TeamDbJson {
         for (int i = 0; i < arr.length(); i++) {
             owned.add(arr.getString(i));
         }
+        // 계약 r6.2: 코드 → 0~3성. 없거나 예전 응답이면 0성
+        java.util.Map<String, Integer> stars = new java.util.LinkedHashMap<>();
+        JSONObject starObj = o.optJSONObject("costumeStars");
+        if (starObj != null) {
+            java.util.Iterator<String> keys = starObj.keys();
+            while (keys.hasNext()) {
+                String k = keys.next();
+                stars.put(k, Math.max(0, Math.min(3, starObj.optInt(k, 0))));
+            }
+        }
         return new PetState(
                 o.getLong("level"),
                 o.getLong("progress"),
@@ -140,7 +150,8 @@ final class TeamDbJson {
                 o.getLong("drawCount"),
                 o.getLong("nextDrawCost"),
                 owned,
-                optString(o, "equippedCostume"));
+                optString(o, "equippedCostume"),
+                stars);
     }
 
     static List<Grant> grants(JSONArray arr) throws JSONException {
@@ -336,8 +347,11 @@ final class TeamDbJson {
     }
 
     static DrawResult drawResult(JSONObject o) throws JSONException {
-        return new DrawResult(petState(o.getJSONObject("pet")),
-                o.getString("drawnCostume"), o.getLong("spentFood"), o.getBoolean("replayed"));
+        PetState pet = petState(o.getJSONObject("pet"));
+        String code = o.getString("drawnCostume");
+        return new DrawResult(pet, code, optString(o, "rarity"),
+                o.has("starsAfter") ? o.getInt("starsAfter") : pet.stars(code),
+                o.getLong("spentFood"), o.getBoolean("replayed"));
     }
 
     static EquipResult equipResult(JSONObject o) throws JSONException {
