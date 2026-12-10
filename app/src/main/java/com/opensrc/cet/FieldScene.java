@@ -50,15 +50,9 @@ final class FieldScene extends View {
       c.drawLine(x, y, x - h * .02f, y - h * .024f, p);
       c.drawLine(x, y, x + h * .018f, y - h * .032f, p);
     }
-    if (env != null && env.background == PetEnvironment.Background.DROPLETS) {
-      for (int i = 0; i < 12; i++)
-        {
-          float dx = w * ((i % 6 + .4f) / 6), dy = h * (i < 6 ? .18f : .37f);
-          p.setColor(0xff88bcb6);
-          c.drawOval(dx - 2, dy - 5, dx + 2, dy + 5, p);
-        }
-    }
+    mascot.weather(c, 0, 0, w, h, env, 22);
     mascot.draw(c, w * .50f, h * .55f, h * .90f, level, costume, env);
+    if (PetArt.animates(env)) postInvalidateDelayed(75);
     c.restore();
   }
 }

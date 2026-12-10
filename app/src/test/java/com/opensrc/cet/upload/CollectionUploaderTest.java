@@ -229,6 +229,7 @@ public class CollectionUploaderTest {
         now = T.plusSeconds(2).plus(Duration.ofHours(24)).plusSeconds(1);
         u.retryPending(listener);
 
+        assertEquals(CollectionUploader.Outcome.EXPIRED, outcomes.get(outcomes.size() - 1));
         assertEquals(1, committed.size());
         assertTrue(store.all().isEmpty());
     }

@@ -88,13 +88,22 @@ final class ReviewField {
   }
 
   SiteAggregator.SiteSlot<Issue> summary(int sensor, int hour, List<Post> posts) {
+    // ③ SQL 과 같은 규칙: 34곳 × 4구간 전부의 응답 수를 넘긴다. 이 지점·시간대만 글 수, 나머지는 0건.
+    // (예전에는 응답 수 없이 호출해 글이 0건인 시간대가 결과에서 빠지며 "Unknown review slot" 이 났다)
+    List<int[]> counts = new ArrayList<>();
+    for (int s = 1; s <= 34; s++) {
+      for (int h : HOURS) {
+        int n = s == sensor && h == hour ? posts.size() : 0;
+        counts.add(new int[] {s, h, n});
+      }
+    }
     List<SiteAggregator.SiteSlot<Issue>> slots = SiteAggregator.aggregateSites(DAY,
-        Collections.emptyList(), posts, (aggregation, sample) -> {}, (aggregation, post) -> {
+        Collections.emptyList(), posts, counts, (aggregation, sample) -> {}, (aggregation, post) -> {
           Instant collected = post.day.atTime(hour, 0).atZone(KST).toInstant();
           UUID id = new UUID(sensor, post.at.toEpochMilli());
           aggregation.addFeedback(id, sensor, collected, post.uncomfortable ? "HOT" : "OK",
               "OK", post.issues);
-        });
+        }, (aggregation, c) -> aggregation.addResponseCount(c[0], c[1], c[2], c[2] < 10));
     for (SiteAggregator.SiteSlot<Issue> slot : slots) {
       if (slot.sensorNo == sensor && slot.slotStartHour == hour) return slot;
     }

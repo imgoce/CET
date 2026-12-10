@@ -64,7 +64,7 @@ public final class CollectionUploader {
         /** 팀 DB 일시 실패 → 대기열 (NEED_TEAM_DB) */
         QUEUED_TEAM_DB,
         /** 팀 DB 가 요청을 거절함 (INVALID_INPUT·ID_CONFLICT·USER_NOT_FOUND) → 버림 */
-        REJECTED
+        REJECTED, EXPIRED
     }
 
     public interface Listener {
@@ -127,6 +127,7 @@ public final class CollectionUploader {
         for (PendingCollection record : store.all()) {
             if (expired(record)) {
                 store.remove(record.collectionId());
+                listener.onDone(record, Outcome.EXPIRED, null, null);
                 continue;
             }
             switch (record.state) {

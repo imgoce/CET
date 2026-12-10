@@ -7,6 +7,7 @@ import com.opensrc.cet.data.AnalysisInputs;
 import com.opensrc.cet.data.CollectionInput;
 import com.opensrc.cet.data.CollectionResult;
 import com.opensrc.cet.data.DrawResult;
+import com.opensrc.cet.data.DailyQuests;
 import com.opensrc.cet.data.EquipResult;
 import com.opensrc.cet.data.FeedResult;
 import com.opensrc.cet.data.FeedbackInput;
@@ -219,6 +220,12 @@ public final class SupabaseTeamDb implements TeamDb {
                 .put("p_user_id", userId.toString())
                 .put("p_request_id", requestId.toString())
                 .put("p_costume", costume == null ? JSONObject.NULL : costume), TeamDbJson::equipResult, callback);
+    }
+
+    @Override
+    public void getDailyQuests(UUID userId, Callback<DailyQuests> callback) {
+        call("get_daily_quests", params -> params.put("p_user_id", userId.toString()),
+                TeamDbJson::dailyQuests, callback);
     }
 
     @Override

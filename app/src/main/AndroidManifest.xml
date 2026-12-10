@@ -38,6 +38,7 @@
         <!-- ① 정운형: 캠퍼스 탐사 화면 (frontend 브랜치에서 통합) -->
         <activity
             android:name=".MainActivity"
+            android:enableOnBackInvokedCallback="true"
             android:exported="true"
             android:theme="@style/AppTheme"
             android:windowSoftInputMode="adjustResize">

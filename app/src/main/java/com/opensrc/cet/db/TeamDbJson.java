@@ -4,6 +4,7 @@ import com.opensrc.cet.data.AnalysisInputs;
 import com.opensrc.cet.data.CollectionInput;
 import com.opensrc.cet.data.CollectionResult;
 import com.opensrc.cet.data.DrawResult;
+import com.opensrc.cet.data.DailyQuests;
 import com.opensrc.cet.data.EquipResult;
 import com.opensrc.cet.data.FeedResult;
 import com.opensrc.cet.data.FeedbackInput;
@@ -100,6 +101,18 @@ final class TeamDbJson {
     }
 
     // ── 응답 읽기 ───────────────────────────────────────────────
+
+    static DailyQuests dailyQuests(JSONObject o) throws JSONException {
+        return new DailyQuests(LocalDate.parse(o.getString("day")), o.getInt("normal"), o.getInt("shadow"),
+                o.getInt("firstFood"), o.getInt("normalFood"), o.getInt("shadowFood"), o.getInt("feedbackFood"),
+                sensorNumbers(o.getJSONArray("sites")), sensorNumbers(o.getJSONArray("completedSites")));
+    }
+
+    private static List<Integer> sensorNumbers(JSONArray array) throws JSONException {
+        List<Integer> numbers = new ArrayList<>(array.length());
+        for (int i = 0; i < array.length(); i++) numbers.add(array.getInt(i));
+        return numbers;
+    }
 
     static UserState userState(JSONObject o) throws JSONException {
         return new UserState(

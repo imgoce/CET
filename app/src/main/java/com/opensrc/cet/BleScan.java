@@ -52,7 +52,7 @@ final class BleScan {
     void observed(Measurement m);
 
     /** 기여가 인정되어 먹이가 바뀌었을 수 있다 */
-    void credited();
+    void credited(com.opensrc.cet.data.CollectionResult result);
 
     void changed();
   }
@@ -85,6 +85,7 @@ final class BleScan {
   String result = "아직 완료된 구간이 없어요.";
   String transfer = "";
   String problem;
+  long lastSignal;
   private BluetoothLeScanner scanner;
 
   private final ScanCallback callback =
@@ -200,6 +201,7 @@ final class BleScan {
       return;
     }
     active = true;
+    lastSignal = android.os.SystemClock.elapsedRealtime();
     windowStart = Instant.now();
     windowStartClock = android.os.SystemClock.elapsedRealtime();
     handler.postDelayed(closeWindow, WINDOW_MS);
@@ -256,6 +258,7 @@ final class BleScan {
       return;
     }
     rejected.remove(r.getDevice().getAddress());
+    lastSignal = android.os.SystemClock.elapsedRealtime();
     buffer.add(m.get());
     visible.put(m.get().sensorNo, m.get());
     host.changed();
@@ -330,9 +333,9 @@ final class BleScan {
       text.append(s.measurements().get(i).sensorNo);
     }
     if (s.candidateSensorNo().isPresent()) {
-      text.append("\n기여 후보 · 가까운 센서 ").append(s.candidateSensorNo().getAsInt());
+      text.append("\n가장 가까운 수집 지점 · 센서 ").append(s.candidateSensorNo().getAsInt());
     } else if (fix == null) {
-      text.append("\n기기 위치가 없어 기여 후보 없이 표본만 저장해요.");
+      text.append("\n현재 위치를 확인할 수 없어 환경값만 저장해요.");
     }
     result = text.toString();
     transfer = "전송 중…";
@@ -364,25 +367,28 @@ final class BleScan {
       case SAVED:
         if (r != null && r.credited) {
           transfer = "센서 " + sensor + " 저장 · 기여 인정 · 먹이 " + r.foodBalance;
-          host.credited();
+          if (record.draft.userId.equals(host.userId())) host.credited(r);
         } else {
           transfer = "센서 " + sensor + " 저장 완료";
         }
         break;
       case QUEUED_PUBLIC:
-        transfer = "센서 " + sensor + " 공용 서버 연결 실패 · 5초 뒤 재시도";
+        transfer = "센서 " + sensor + " 전송 대기 · 기기에 보관했어요";
         break;
       case PUBLIC_UNKNOWN:
         transfer = "센서 " + sensor + " 공용 저장 확인 필요 · 자동 재전송 보류";
         break;
       case PUBLIC_INPUT_ERROR:
-        transfer = "센서 " + sensor + " 입력 오류 (400) · 이 기록은 제외했어요";
+        transfer = "센서 " + sensor + " 측정값 오류 · 이 기록은 제외했어요";
         break;
       case QUEUED_TEAM_DB:
-        transfer = "센서 " + sensor + " 팀 DB 연결 실패 · 기기에 보관 후 재시도";
+        transfer = "센서 " + sensor + " 저장 지연 · 연결되면 다시 시도해요";
+        break;
+      case EXPIRED:
+        transfer = "센서 " + sensor + " · 24시간이 지나 미완료 기록이 만료됐어요.";
         break;
       case REJECTED:
-        transfer = "센서 " + sensor + " 저장 거절" + (error == null ? "" : " · " + error);
+        transfer = "센서 " + sensor + " · 이 측정값을 저장할 수 없어요.";
         break;
     }
     host.changed();

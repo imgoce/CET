@@ -113,6 +113,8 @@ final class CampusMap {
 
   void quests(java.util.Set<Integer> numbers) { markers.quests(numbers); }
 
+  void updatePet(PetState state) { markers.updatePet(state); }
+
   void select(int sensor, PetEnvironment env) { markers.select(sensor, env); }
 
   void setStations(List<MapMarker> sensors) { markers.setStations(sensors); }

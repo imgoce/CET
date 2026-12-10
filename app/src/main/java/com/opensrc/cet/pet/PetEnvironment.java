@@ -42,6 +42,14 @@ public final class PetEnvironment {
         return Collections.singletonList(action);
     }
 
+    public PetEnvironment withCough(boolean enabled, Integer eco2, java.time.Instant receivedAt) {
+        if (enabled && receivedAt != null && java.time.Instant.now().isBefore(receivedAt.plusSeconds(2))
+                && actionsForReading(true, eco2).contains(Action.COUGH)) {
+            return new PetEnvironment(Action.COUGH, background);
+        }
+        return this;
+    }
+
     public static PetEnvironment resolve(String temperatureState, String humidityState) {
         Action action = Action.DEFAULT;
         if ("COLD".equals(temperatureState)) {
