@@ -18,7 +18,7 @@ import java.util.List;
 /** Fixed, device-only scenario. Nothing in this class can call the team DB or public API. */
 final class ReviewField {
   static final int[] SENSORS = {7, 15};
-  static final int[] HOURS = {9, 12, 15, 18};
+  static final int[] HOURS = com.opensrc.cet.analysis.FeedbackRules.SLOT_STARTS;
   static final ZoneId KST = ZoneId.of("Asia/Seoul");
   static final LocalDate DAY = LocalDate.of(2026, 12, 6);
   static final double LAT = 36.6296, LON = 127.4566;
@@ -28,15 +28,17 @@ final class ReviewField {
   static String slot(int hour) { return ResultText.slot(hour); }
   static String key(int sensor, int hour) { return "post." + sensor + "." + hour; }
   int evidence(int sensor, int hour) {
-    if (sensor == 7) return hour == 9 ? 24 : hour == 12 ? 35 : 0;
+    if (sensor == 7) return hour == 0 ? 1 : hour == 9 ? 24 : hour == 12 ? 35 : hour == 21 ? 10 : 0;
     return sensor == 15 && hour == 12 ? 65 : 0;
   }
   boolean submitted(int sensor, int hour) { return prefs.contains(key(sensor, hour)); }
-  int food(int sensor, int hour) {
-    int n = evidence(sensor, hour);
-    if (submitted(sensor, hour) || n < 30) return 0;
-    return Math.min(n >= 90 ? 18 : n >= 60 ? 15 : 12, 60 - prefs.getInt("daily", 0));
+  int food(int sensor, int hour) { return food(sensor, hour, false); }
+  /** r4: 근거 1건부터 작성, 기본 먹이 + 사진 2개, 하루 피드백 먹이 60개 상한 */
+  int food(int sensor, int hour, boolean withPhoto) {
+    if (submitted(sensor, hour)) return 0;
+    return com.opensrc.cet.pet.PetRewards.feedbackFood(evidence(sensor, hour), withPhoto, prefs.getInt("daily", 0));
   }
+  int dailyLeft() { return Math.max(0, 60 - prefs.getInt("daily", 0)); }
 
   static final class Post {
     final LocalDate day;
@@ -77,8 +79,11 @@ final class ReviewField {
   }
 
   String submit(int sensor, int hour, String text, boolean uncomfortable, List<Issue> issues) {
-    if (evidence(sensor, hour) < 30 || submitted(sensor, hour)) return "작성할 수 없는 시간대예요.";
-    int before = posts(sensor, hour).size(), award = food(sensor, hour);
+    return submit(sensor, hour, text, uncomfortable, issues, false);
+  }
+  String submit(int sensor, int hour, String text, boolean uncomfortable, List<Issue> issues, boolean withPhoto) {
+    if (evidence(sensor, hour) < 1 || submitted(sensor, hour)) return "작성할 수 없는 시간대예요.";
+    int before = posts(sensor, hour).size(), award = food(sensor, hour, withPhoto);
     String k = key(sensor, hour);
     java.util.Set<String> names = new java.util.HashSet<>();
     for (Issue issue : issues) names.add(issue.name());
@@ -88,7 +93,7 @@ final class ReviewField {
   }
 
   SiteAggregator.SiteSlot<Issue> summary(int sensor, int hour, List<Post> posts) {
-    // ③ SQL 과 같은 규칙: 34곳 × 4구간 전부의 응답 수를 넘긴다. 이 지점·시간대만 글 수, 나머지는 0건.
+    // ③ SQL 과 같은 규칙: 34곳 × 8구간 전부의 응답 수를 넘긴다. 이 지점·시간대만 글 수, 나머지는 0건.
     // (예전에는 응답 수 없이 호출해 글이 0건인 시간대가 결과에서 빠지며 "Unknown review slot" 이 났다)
     List<int[]> counts = new ArrayList<>();
     for (int s = 1; s <= 34; s++) {

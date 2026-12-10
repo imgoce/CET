@@ -58,13 +58,15 @@ public class SiteResultsTest {
     }
 
     @Test
-    public void ag4_everySiteHasFourTimeSlots() {
+    public void ag4_everySiteHasEightTimeSlots() {
         List<SiteResults.SiteGroup> groups = SiteResults.group(slots(), false);
         assertEquals(34, groups.size());
         for (SiteResults.SiteGroup g : groups) {
-            assertEquals(4, g.slots.size());
-            assertEquals("09–12시", ResultText.slot(g.slots.get(0).slotStartHour));
-            assertEquals("18–21시", ResultText.slot(g.slots.get(3).slotStartHour));
+            assertEquals(8, g.slots.size());   // r4
+            assertEquals("00–03시", ResultText.slot(g.slots.get(0).slotStartHour));
+            assertEquals("09–12시", ResultText.slot(g.slots.get(3).slotStartHour));
+            assertEquals("18–21시", ResultText.slot(g.slots.get(6).slotStartHour));
+            assertEquals("21–24시", ResultText.slot(g.slots.get(7).slotStartHour));
         }
     }
 

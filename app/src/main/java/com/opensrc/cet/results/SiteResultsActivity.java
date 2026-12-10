@@ -38,7 +38,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * 환경 개선 결과 화면 (② 이승찬, AG-4). 지점별 4개 시간대의 판정·응답 수·불편 비율·상위 불편 항목.
+ * 환경 개선 결과 화면 (② 이승찬, AG-4). 지점별 8개 시간대(r4, 00~24시)의 판정·응답 수·불편 비율·상위 불편 항목.
  * 지점을 누르면 상세(AG-5 표, AG-6 그래프)를 연다.
  *
  * <p>③ getAnalysisInputs → ④ aggregateSites → 화면. 조회에 실패하면 0건으로 보이지 않게

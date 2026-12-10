@@ -22,7 +22,7 @@ abstract class FieldPages extends Ui {
   LinearLayout body;
   String screen;
   int boardSensor = 7, boardHour = 12;
-  int formSensor, formHour;
+  int formSensor, formHour = -1;
 
   boolean preview() { return store.review != null; }
 
@@ -412,7 +412,7 @@ abstract class FieldPages extends Ui {
       bar(feedback, q.feedbackFood, 60);
       if (q.feedbackFood >= 60) copy(feedback, "✓ 오늘의 피드백 보상을 모두 받았어요.");
       else {
-        copy(feedback, "수집 근거에 따라 12~18개 · 오늘 최대 " + (60-q.feedbackFood) + "개 더 획득 가능");
+        copy(feedback, "근거 1건부터 3~18개 · 사진 +2 · 오늘 최대 " + (60-q.feedbackFood) + "개 더 획득 가능");
         add(feedback, button("피드백 작성", false, this::openForm));
       }
       add(target, button("새로고침", false, this::render));
@@ -560,12 +560,14 @@ abstract class FieldPages extends Ui {
           for (BoardPost post : day.posts) {
             LinearLayout item = card(target);
             eyebrow(item, "제출 " + java.time.format.DateTimeFormatter.ofPattern("MM.dd HH:mm")
-                .withZone(java.time.ZoneId.of("Asia/Seoul")).format(post.submittedAt) + " · 수집 근거 " + post.evidenceCount + "건");
+                .withZone(java.time.ZoneId.of("Asia/Seoul")).format(post.submittedAt)
+                + " · " + evidenceLabel(post.evidenceCount, post.photoUrl != null));
             List<String> issues = new ArrayList<>();
             for (Issue issue : post.issues) issues.add(ResultText.issue(issue));
             copy(item, TEMP[post.feltTemp.ordinal()] + " · " + HUMID[post.feltHumidity.ordinal()]
                 + " · " + String.join(", ", issues));
             if (post.memo != null && !post.memo.isEmpty()) copy(item, post.memo);
+            if (post.photoUrl != null) add(item, button("사진 보기", false, () -> showPhoto(post.photoUrl)));
           }
         }
       });
@@ -592,6 +594,46 @@ abstract class FieldPages extends Ui {
     }
   }
 
+  /** 게시판 글 머리: "근거 1건 · 사진 1장". 사진은 근거·응답 수에 더하지 않는다 */
+  static String evidenceLabel(int evidence, boolean photo) {
+    return "근거 " + evidence + "건" + (photo ? " · 사진 1장" : "");
+  }
+
+  /** 다른 학생이 올린 현장 사진을 내려받아 보여 준다 */
+  void showPhoto(String url) {
+    ImageView image = new ImageView(this);
+    image.setAdjustViewBounds(true);
+    image.setContentDescription("현장 사진");
+    TextView status = txt("사진을 불러오는 중…", 14, muted, false);
+    LinearLayout box = column();
+    pad(box, dp(16), dp(12));
+    add(box, status);
+    box.addView(image, -1, -2);
+    AlertDialog dialog = new AlertDialog.Builder(this).setTitle("현장 사진").setView(box)
+        .setPositiveButton("닫기", null).show();
+    PHOTO_IO.execute(() -> {
+      android.graphics.Bitmap bitmap = null;
+      String problem = null;
+      try {
+        bitmap = FeedbackPhotos.decode(FeedbackPhotos.download(url), 1600);
+        if (bitmap == null) problem = "사진을 읽지 못했어요.";
+      } catch (java.io.IOException e) {
+        problem = "사진을 불러오지 못했어요. 연결을 확인해 주세요.";
+      }
+      android.graphics.Bitmap shown = bitmap;
+      String error = problem;
+      runOnUiThread(() -> {
+        if (!dialog.isShowing()) return;
+        if (shown == null) { status.setText(error); return; }
+        box.removeView(status);
+        image.setImageBitmap(shown);
+      });
+    });
+  }
+
+  static final java.util.concurrent.ExecutorService PHOTO_IO =
+      java.util.concurrent.Executors.newSingleThreadExecutor();
+
   private static final String[] TEMP = {"추워요", "적당해요", "더워요"};
   private static final String[] HUMID = {"건조해요", "적당해요", "습해요"};
 
@@ -617,10 +659,78 @@ abstract class FieldPages extends Ui {
         .setItems(labels, (dialog, index) -> select.accept(values[index])).show();
   }
 
-  void openForm() {
-    formSensor = 0;
-    formHour = 0;
+  // ----- 현장 피드백 작성 (계약서 r4 §09) -----
+
+  /** 시간대 미선택. 0 은 00–03시 시간대라서 따로 둔다 */
+  static final int NO_SLOT = -1;
+
+  /** 작성 중인 입력. 사진 촬영·선택으로 화면을 다시 그려도 그대로 남는다 */
+  static final class Draft {
+    int temp = -1, humidity = -1;
+    final boolean[] issues = new boolean[6];
+    String memo = "";
+    /** 게시 전 사진 (앱 캐시의 JPEG) */
+    java.io.File photo;
+    /** 현재 사진을 올린 저장 키. 사진을 바꾸면 null 로 돌아가 다시 올린다 */
+    String uploadedKey;
+    /** 이 글의 피드백 UUID: 같은 센서·수집일·시간대에서 제출이 확정될 때까지 재시도에 그대로 쓴다 */
+    UUID feedbackId;
+    String scope;
+  }
+
+  Draft draft = new Draft();
+  /** 사진을 고른 뒤 작성 화면의 사진·보상 영역만 다시 그린다 */
+  Runnable photoChanged;
+
+  static final int REQUEST_CAMERA = 71, REQUEST_GALLERY = 72;
+
+  void openForm() { openFormAt(0, NO_SLOT); }
+
+  /** 의뢰 알림 등에서 센서·시간대를 정해 작성 화면을 연다 */
+  void openFormAt(int sensor, int hour) {
+    formSensor = sensor;
+    formHour = hour;
+    resetDraft();
     go("feedback");
+  }
+
+  void resetDraft() {
+    draft = new Draft();
+    photoChanged = null;
+    FeedbackPhotos.clear(this);
+    cleanupPhotos();
+  }
+
+  /** 게시되지 않은 채 남은 업로드 사진을 지운다. 게시된 사진은 서버가 삭제를 막는다 */
+  void cleanupPhotos() {
+    if (preview() || store.id == null) return;
+    Set<String> pending = new HashSet<>(store.device.getStringSet("pendingPhotos", Collections.emptySet()));
+    for (String key : pending) {
+      if (key.equals(draft.uploadedKey)) continue;
+      store.db.deleteFeedbackPhoto(key, r -> {
+        if (r.ok || !r.error.retryable) forgetPhoto(key);
+      });
+    }
+  }
+
+  private void rememberPhoto(String key) {
+    Set<String> pending = new HashSet<>(store.device.getStringSet("pendingPhotos", Collections.emptySet()));
+    pending.add(key);
+    store.device.edit().putStringSet("pendingPhotos", pending).apply();
+  }
+
+  private void forgetPhoto(String key) {
+    Set<String> pending = new HashSet<>(store.device.getStringSet("pendingPhotos", Collections.emptySet()));
+    if (pending.remove(key)) store.device.edit().putStringSet("pendingPhotos", pending).apply();
+  }
+
+  /** 센서·수집일·시간대가 바뀌면 새 글이다. 이전 글에 올린 사진은 임시 사진으로 정리한다 */
+  private void useScope(String scope) {
+    if (scope.equals(draft.scope) && draft.feedbackId != null) return;
+    draft.scope = scope;
+    draft.feedbackId = UUID.randomUUID();
+    draft.uploadedKey = null;
+    cleanupPhotos();
   }
 
   void feedback() {
@@ -630,7 +740,7 @@ abstract class FieldPages extends Ui {
     LinearLayout c = card(body);
     add(c, button(formSensor == 0 ? "센서 선택" : "센서 " + formSensor + " ▾", false, () ->
         pick("센서 선택", sensorNumbers(), false, n -> {
-          formSensor = n; formHour = 0; render();
+          formSensor = n; formHour = NO_SLOT; render();
         })));
     if (formSensor == 0) return;
     if (!preview()) {
@@ -640,49 +750,79 @@ abstract class FieldPages extends Ui {
       store.db.getFeedbackSlots(store.id, formSensor, r -> {
         if (!current(target)) return;
         if (!r.ok) { retry(c, status, FieldStore.message(r.error)); return; }
-        c.removeView(status);
         FeedbackSlots slots = r.data;
-        if (slots.slots.isEmpty()) { copy(c, "오늘 이 지점에서 인정된 수집 기록이 없어요."); return; }
-        if (slots.slots.stream().noneMatch(slot -> slot.slotStartHour == formHour)) formHour = 0;
+        if (slots.slots.isEmpty()) {
+          c.removeView(status);
+          copy(c, "오늘 이 지점에서 인정된 수집 기록이 없어요. 1건부터 작성할 수 있어요.");
+          add(c, button("다시 확인", false, FieldPages.this::render));
+          return;
+        }
+        if (slots.slots.stream().noneMatch(slot -> slot.slotStartHour == formHour)) formHour = NO_SLOT;
         int[] available = slots.slots.stream().mapToInt(slot -> slot.slotStartHour).toArray();
-        add(c, button(formHour == 0 ? "수집 시간대 선택" : ResultText.slot(formHour), false,
-            () -> pick("수집 시간대", available, true, h -> { formHour = h; render(); })));
-        for (FeedbackSlot slot : slots.slots) {
-          if (slot.slotStartHour != formHour) continue;
-          if (slot.alreadySubmitted) { copy(c, "이미 의견을 제출했어요."); return; }
-          if (!slot.canSubmit) {
-            copy(c, "근거 " + slot.evidenceCount + "/30건 · "
-                + Math.max(0, 30-slot.evidenceCount) + "건 더 수집해 주세요.");
+        FeedbackSlot chosen = null;
+        for (FeedbackSlot slot : slots.slots) if (slot.slotStartHour == formHour) chosen = slot;
+        FeedbackSlot picked = chosen;
+        // 일일 피드백 먹이 잔여량: "더 수집하면 보상이 늘어나요" 안내를 정확히 하려고 함께 읽는다
+        store.db.getDailyQuests(store.id, q -> {
+          if (!current(target)) return;
+          c.removeView(status);
+          int left = q.ok ? Math.max(0, PetRewards.DAILY_FEEDBACK_FOOD_LIMIT - q.data.feedbackFood) : -1;
+          add(c, button(formHour == NO_SLOT ? "수집 시간대 선택" : ResultText.slot(formHour) + " ▾", false,
+              () -> pick("수집 시간대", available, true, h -> { formHour = h; render(); })));
+          if (picked == null) return;
+          if (picked.alreadySubmitted) { copy(c, "이미 의견을 제출했어요 · 제출 근거 " + picked.evidenceCount + "건"); return; }
+          if (!picked.canSubmit) {
+            copy(c, "근거 " + picked.evidenceCount + "건 · 이 시간대에 인정된 수집 기록이 1건 이상 있어야 작성할 수 있어요.");
             add(c, button("다시 확인", false, FieldPages.this::render));
             return;
           }
-          copy(c, "수집 근거 " + slot.evidenceCount + "건 · 예상 보상 먹이 " + slot.previewFood + "개");
-          editor(slots.collectionDate);
-        }
+          useScope(formSensor + "/" + slots.collectionDate + "/" + formHour);
+          TextView reward = txt("", 15, ink, true);
+          reward.setId(R.id.feedback_reward);
+          add(c, reward);
+          editor(slots.collectionDate, reward, withPhoto -> rewardText(picked.evidenceCount,
+              picked.previewFood(withPhoto), withPhoto, left));
+        });
       });
       return;
     }
     int[] hours = java.util.Arrays.stream(ReviewField.HOURS)
         .filter(h -> store.review.evidence(formSensor, h) > 0).toArray();
-    add(c, button(formHour == 0 ? "수집 시간대 선택" : ReviewField.slot(formHour) + " ▾", false, () ->
+    add(c, button(formHour == NO_SLOT ? "수집 시간대 선택" : ReviewField.slot(formHour) + " ▾", false, () ->
         pick("내 수집 기록이 있는 시간대", hours, true, h -> { formHour = h; render(); })));
-    if (formHour == 0) return;
+    if (formHour == NO_SLOT) return;
     int n = store.review.evidence(formSensor, formHour);
     if (store.review.submitted(formSensor, formHour)) {
       copy(c, "이미 작성했어요 · 제출 근거 " + n + "건");
       return;
     }
-    if (n < 30) {
-      copy(c, "근거 " + n + "/30건 · " + (30-n) + "건 더 수집하면 작성 가능");
+    if (n < PetRewards.MIN_FEEDBACK_EVIDENCE) {
+      copy(c, "이 시간대에 인정된 수집 기록이 없어요.");
       return;
     }
-    copy(c, "근거 " + n + "건 · 이번 제출 보상 " + store.review.food(formSensor, formHour) + "개");
-    editor(null);
+    useScope("review/" + formSensor + "/" + formHour);
+    TextView reward = txt("", 15, ink, true);
+    reward.setId(R.id.feedback_reward);
+    add(c, reward);
+    int left = store.review.dailyLeft();
+    editor(null, reward, withPhoto -> rewardText(n, store.review.food(formSensor, formHour, withPhoto), withPhoto, left));
   }
 
-  private void editor(java.time.LocalDate date) {
+  /**
+   * "현재 근거 1건 · 지금 제출하면 먹이 3개 · 더 수집하면 보상이 늘어나요".
+   * 증가 안내는 근거를 더 모았을 때 실제 지급량이 늘 수 있을 때만 붙인다 (일일 한도에 막히면 생략).
+   */
+  static String rewardText(int evidence, int food, boolean withPhoto, int dailyLeft) {
+    String s = "현재 근거 " + evidence + "건 · 지금 제출하면 먹이 " + food + "개";
+    if (dailyLeft >= 0 && PetRewards.moreEvidenceRaisesFood(food, withPhoto, dailyLeft)) s += " · 더 수집하면 보상이 늘어나요";
+    if (dailyLeft == 0) s += "\n오늘 피드백 먹이를 모두 받았어요. 글은 그대로 게시되고 응답 수에 반영돼요.";
+    return s;
+  }
+
+  private void editor(java.time.LocalDate date, TextView reward,
+      java.util.function.Function<Boolean, String> rewardFor) {
     LinearLayout target = body;
-    UUID request = UUID.randomUUID();
+    Draft d = draft;
     RadioGroup temp =
         choices(
             body,
@@ -699,6 +839,10 @@ abstract class FieldPages extends Ui {
             "건조해요",
             "적당해요",
             "습해요");
+    if (d.temp >= 0) ((RadioButton) temp.getChildAt(d.temp)).setChecked(true);
+    if (d.humidity >= 0) ((RadioButton) humidity.getChildAt(d.humidity)).setChecked(true);
+    temp.setOnCheckedChangeListener((g, id) -> d.temp = g.indexOfChild(g.findViewById(id)));
+    humidity.setOnCheckedChangeListener((g, id) -> d.humidity = g.indexOfChild(g.findViewById(id)));
     heading(body, "불편한 점");
     copy(body, "여러 개 선택할 수 있어요.");
     String[] labels = {"개선 필요 없음", "그늘 없음", "바람 강함", "냄새", "앉을 곳 없음", "기타"};
@@ -721,6 +865,7 @@ abstract class FieldPages extends Ui {
         b.setId(issueIds[k]);
         b.setText(labels[k]);
         b.setMinHeight(dp(46));
+        b.setChecked(d.issues[k]);
         weighted(pair, b);
         checks.add(b);
       }
@@ -731,6 +876,7 @@ abstract class FieldPages extends Ui {
           .get(i)
           .setOnCheckedChangeListener(
               (v, checked) -> {
+                d.issues[idx] = checked;
                 if (!checked) return;
                 if (idx == 0) {
                   for (int j = 1; j < checks.size(); j++) checks.get(j).setChecked(false);
@@ -742,68 +888,218 @@ abstract class FieldPages extends Ui {
     memo.setId(R.id.memo_field);
     memo.setHint("100자 이내");
     memo.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+    memo.setText(d.memo);
+    memo.addTextChangedListener(new android.text.TextWatcher() {
+      @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+      @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
+      @Override public void afterTextChanged(android.text.Editable s) { d.memo = s.toString(); }
+    });
     add(body, memo);
+
+    heading(body, "현장 사진 (선택)");
+    copy(body, "한 장을 붙이면 먹이 +" + PetRewards.PHOTO_BONUS + "개. 근거·응답 수에는 더해지지 않아요.");
+    LinearLayout photoBox = card(body);
+    Runnable[] drawPhoto = new Runnable[1];
+    drawPhoto[0] = () -> {
+      photoBox.removeAllViews();
+      reward.setText(rewardFor.apply(d.photo != null));
+      if (d.photo == null) {
+        LinearLayout actions = row();
+        add(photoBox, actions);
+        weighted(actions, button("촬영", false, this::takePhoto));
+        gap(actions, 8);
+        weighted(actions, button("앨범에서 선택", false, this::choosePhoto));
+        return;
+      }
+      ImageView preview = new ImageView(this);
+      preview.setId(R.id.feedback_photo_preview);
+      preview.setAdjustViewBounds(true);
+      preview.setMaxHeight(dp(220));
+      preview.setContentDescription("첨부한 현장 사진");
+      try {
+        preview.setImageBitmap(FeedbackPhotos.decode(FeedbackPhotos.read(d.photo), 800));
+      } catch (java.io.IOException e) {
+        d.photo = null;
+        drawPhoto[0].run();
+        return;
+      }
+      photoBox.addView(preview, -1, -2);
+      gap(photoBox, 6);
+      LinearLayout actions = row();
+      add(photoBox, actions);
+      weighted(actions, button("사진 바꾸기", false, () ->
+          new AlertDialog.Builder(this).setTitle("사진 바꾸기")
+              .setItems(new String[] {"촬영", "앨범에서 선택"}, (dialog, i) -> {
+                if (i == 0) takePhoto(); else choosePhoto();
+              }).show()));
+      gap(actions, 8);
+      weighted(actions, button("사진 빼기", false, () -> removePhoto(drawPhoto[0])));
+    };
+    drawPhoto[0].run();
+    photoChanged = () -> { if (current(target)) drawPhoto[0].run(); };
+
     TextView msg = txt("", 14, errorColor, true);
+    msg.setId(R.id.feedback_message);
     msg.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
     add(body, msg);
+    LinearLayout recovery = row();
+    add(body, recovery);
     gap(body, 8);
-    add(
-        body,
-        button(
-            "피드백 제출",
-            true,
-            () -> {
-              int a = temp.indexOfChild(temp.findViewById(temp.getCheckedRadioButtonId())),
-                  b =
-                      humidity.indexOfChild(
-                          humidity.findViewById(humidity.getCheckedRadioButtonId()));
-              List<Issue> selected = new ArrayList<>();
-              for (int i = 0; i < checks.size(); i++)
-                if (checks.get(i).isChecked()) selected.add(Issue.values()[i]);
-              String note = memo.getText().toString();
-              if (a < 0 || b < 0 || selected.isEmpty()) {
-                msg.setText("체감 온도와 습도, 불편한 점을 선택해 주세요.");
-                return;
-              }
-              if (note.codePointCount(0, note.length()) > 100) {
-                msg.setText("메모를 100자 이내로 줄여 주세요.");
-                return;
-              }
-              if (!preview()) {
-                if (Boolean.TRUE.equals(msg.getTag())) return;
-                msg.setTag(true);
-                msg.setText("제출 중…");
-                FeedbackInput input = new FeedbackInput(request, store.id, formSensor, date, formHour,
-                    FeltTemp.values()[a], FeltHumidity.values()[b], selected, note);
-                store.db.submitFeedback(input, r -> {
-                  if (!current(target)) return;
-                  msg.setTag(false);
-                  if (!r.ok) { msg.setText(FieldStore.message(r.error)); return; }
-                  FeedbackResult result = r.data;
-                  boardSensor = result.sensorNo;
-                  boardHour = result.slotStartHour;
-                  store.refreshUser(error -> {});
-                  openBoard();
-                  new AlertDialog.Builder(this).setTitle("의견을 등록했어요")
-                      .setMessage("지급된 먹이 " + result.awardedFood + "개 · 최근 14일 의견 "
-                          + result.responseBefore + "건 → " + result.responseAfter + "건")
-                      .setPositiveButton("확인", null).show();
-                });
-                return;
-              }
-              List<String> issueNames = new ArrayList<>();
-              for (Issue issue : selected) issueNames.add(labels[issue.ordinal()]);
-              String text = ((RadioButton) temp.getChildAt(a)).getText() + " · "
-                  + ((RadioButton) humidity.getChildAt(b)).getText() + " · "
-                  + String.join(", ", issueNames) + (note.isEmpty() ? "" : "\n" + note);
-              String result = store.review.submit(formSensor, formHour, text,
-                  a != 1 || b != 1 || !selected.contains(Issue.NONE), selected);
-              boardSensor = formSensor;
-              boardHour = formHour;
-              openBoard();
-              new AlertDialog.Builder(this).setTitle("테스트 피드백 결과").setMessage(result)
-                  .setPositiveButton("게시판 확인", null).show();
+    Runnable[] submit = new Runnable[1];
+    submit[0] = () -> {
+      recovery.removeAllViews();
+      int a = d.temp, b = d.humidity;
+      List<Issue> selected = new ArrayList<>();
+      for (int i = 0; i < checks.size(); i++)
+        if (checks.get(i).isChecked()) selected.add(Issue.values()[i]);
+      String note = memo.getText().toString();
+      if (a < 0 || b < 0 || selected.isEmpty()) {
+        msg.setText("체감 온도와 습도, 불편한 점을 선택해 주세요.");
+        return;
+      }
+      if (note.codePointCount(0, note.length()) > 100) {
+        msg.setText("메모를 100자 이내로 줄여 주세요.");
+        return;
+      }
+      if (!preview()) {
+        if (Boolean.TRUE.equals(msg.getTag())) return;
+        msg.setTag(true);
+        java.util.function.Consumer<String> send = key -> {
+          msg.setText("제출 중…");
+          FeedbackInput input = new FeedbackInput(d.feedbackId, store.id, formSensor, date, formHour,
+              FeltTemp.values()[a], FeltHumidity.values()[b], selected, note, key);
+          store.db.submitFeedback(input, r -> {
+            if (!current(target)) return;
+            msg.setTag(false);
+            if (!r.ok) {
+              msg.setText(FieldStore.message(r.error) + (r.error.retryable ? " 입력한 내용은 그대로 남아 있어요." : ""));
+              return;
+            }
+            FeedbackResult result = r.data;
+            if (key != null) forgetPhoto(key);
+            resetDraft();
+            boardSensor = result.sensorNo;
+            boardHour = result.slotStartHour;
+            store.refreshUser(error -> {});
+            openBoard();
+            String food = result.awardedFood > 0
+                ? "지급된 먹이 " + result.awardedFood + "개" + (key != null ? " · 사진 1장 첨부" : "")
+                : "오늘 피드백 먹이 " + PetRewards.DAILY_FEEDBACK_FOOD_LIMIT + "개를 모두 받아 이번 글은 먹이 없이 게시됐어요.";
+            new AlertDialog.Builder(this).setTitle(result.replayed ? "이미 등록된 의견이에요" : "의견을 등록했어요")
+                .setMessage(food + "\n최근 14일 의견 " + result.responseBefore + "건 → " + result.responseAfter + "건")
+                .setPositiveButton("확인", null).show();
+          });
+        };
+        if (d.photo == null) { send.accept(null); return; }
+        if (d.uploadedKey != null) { send.accept(d.uploadedKey); return; }
+        msg.setText("사진을 올리는 중…");
+        byte[] jpeg;
+        try {
+          jpeg = FeedbackPhotos.read(d.photo);
+        } catch (java.io.IOException e) {
+          msg.setTag(false);
+          msg.setText("사진 파일을 읽지 못했어요. 다시 골라 주세요.");
+          return;
+        }
+        store.db.uploadFeedbackPhoto(store.id, d.feedbackId, jpeg, up -> {
+          if (!current(target)) return;
+          if (!up.ok) {
+            msg.setTag(false);
+            msg.setText("사진을 올리지 못했어요. 입력한 내용은 그대로예요. 다시 시도하거나 사진 없이 제출할 수 있어요.");
+            weighted(recovery, button("다시 시도", true, submit[0]));
+            gap(recovery, 8);
+            weighted(recovery, button("사진 빼고 제출", false, () -> {
+              d.photo = null;
+              drawPhoto[0].run();
+              submit[0].run();
             }));
+            return;
+          }
+          d.uploadedKey = up.data;
+          rememberPhoto(up.data);
+          send.accept(up.data);
+        });
+        return;
+      }
+      List<String> issueNames = new ArrayList<>();
+      for (Issue issue : selected) issueNames.add(labels[issue.ordinal()]);
+      String text = ((RadioButton) temp.getChildAt(a)).getText() + " · "
+          + ((RadioButton) humidity.getChildAt(b)).getText() + " · "
+          + String.join(", ", issueNames) + (note.isEmpty() ? "" : "\n" + note);
+      String result = store.review.submit(formSensor, formHour, text,
+          a != 1 || b != 1 || !selected.contains(Issue.NONE), selected, d.photo != null);
+      boardSensor = formSensor;
+      boardHour = formHour;
+      resetDraft();
+      openBoard();
+      new AlertDialog.Builder(this).setTitle("테스트 피드백 결과").setMessage(result)
+          .setPositiveButton("게시판 확인", null).show();
+    };
+    TextView submitButton = button("피드백 제출", true, () -> submit[0].run());
+    submitButton.setId(R.id.feedback_submit);
+    add(body, submitButton);
+  }
+
+  /** 사진 빼기: 이미 올린 임시 사진은 저장소에서도 지운다 */
+  private void removePhoto(Runnable redraw) {
+    String key = draft.uploadedKey;
+    draft.photo = null;
+    draft.uploadedKey = null;
+    FeedbackPhotos.clear(this);
+    if (key != null) store.db.deleteFeedbackPhoto(key, r -> { if (r.ok || !r.error.retryable) forgetPhoto(key); });
+    redraw.run();
+  }
+
+  private void takePhoto() {
+    try {
+      java.io.File out = FeedbackPhotos.captureFile(this);
+      android.net.Uri uri = androidx.core.content.FileProvider.getUriForFile(this, getPackageName() + ".photos", out);
+      android.content.Intent intent = new android.content.Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE)
+          .putExtra(android.provider.MediaStore.EXTRA_OUTPUT, uri)
+          .addFlags(android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION | android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION);
+      startActivityForResult(intent, REQUEST_CAMERA);
+    } catch (android.content.ActivityNotFoundException | IllegalArgumentException e) {
+      toast("카메라 앱을 열 수 없어요. 앨범에서 골라 주세요.");
+    }
+  }
+
+  private void choosePhoto() {
+    android.content.Intent intent = new android.content.Intent(android.content.Intent.ACTION_GET_CONTENT)
+        .setType("image/*").addCategory(android.content.Intent.CATEGORY_OPENABLE);
+    try {
+      startActivityForResult(android.content.Intent.createChooser(intent, "현장 사진 선택"), REQUEST_GALLERY);
+    } catch (android.content.ActivityNotFoundException e) {
+      toast("사진을 고를 앱이 없어요.");
+    }
+  }
+
+  @Override protected void onActivityResult(int request, int result, android.content.Intent data) {
+    super.onActivityResult(request, result, data);
+    if (request != REQUEST_CAMERA && request != REQUEST_GALLERY) return;
+    if (result != RESULT_OK) return;
+    android.net.Uri source = request == REQUEST_CAMERA
+        ? android.net.Uri.fromFile(FeedbackPhotos.captureFile(this)) : data == null ? null : data.getData();
+    if (source == null) { toast("사진을 받지 못했어요."); return; }
+    Draft d = draft;
+    PHOTO_IO.execute(() -> {
+      java.io.File photo = null;
+      String problem = null;
+      try {
+        photo = FeedbackPhotos.prepare(this, source);
+      } catch (java.io.IOException | RuntimeException e) {
+        problem = "사진을 쓸 수 없어요: " + e.getMessage();
+      }
+      java.io.File ready = photo;
+      String error = problem;
+      runOnUiThread(() -> {
+        if (isFinishing() || d != draft) return;
+        if (ready == null) { toast(error); return; }
+        // 같은 글의 키로 다시 올려 덮어쓴다 (게시 전 교체)
+        d.photo = ready;
+        d.uploadedKey = null;
+        if (photoChanged != null) photoChanged.run(); else render();
+      });
+    });
   }
 
 }

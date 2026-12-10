@@ -49,6 +49,17 @@
             </intent-filter>
         </activity>
 
+        <!-- 현장 피드백 사진 촬영: 카메라 앱에 임시 파일 쓰기 권한만 잠깐 넘긴다 -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.photos"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/feedback_photo_paths" />
+        </provider>
+
         <!-- ② 이승찬: 환경 개선 결과 -->
         <activity
             android:name=".results.SiteResultsActivity"

@@ -35,13 +35,19 @@
             android:text="@string/results_detail_table"
             android:textAppearance="?attr/textAppearanceTitleSmall" />
 
-        <TableLayout
-            android:id="@+id/detail_table"
+        <!-- r4: 시간대가 8개(00~24시)라 표를 가로로 넘겨 본다 -->
+        <HorizontalScrollView
+            android:id="@+id/detail_table_scroll"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
-            android:shrinkColumns="1,2,3,4"
-            android:stretchColumns="1,2,3,4" />
+            android:fillViewport="true">
+
+            <TableLayout
+                android:id="@+id/detail_table"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content" />
+        </HorizontalScrollView>
 
         <TextView
             android:layout_width="wrap_content"

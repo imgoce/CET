@@ -25,8 +25,8 @@ import java.util.List;
 public final class SiteResults {
 
     public static final ZoneId KST = ZoneId.of("Asia/Seoul");
-    /** 시간대 4개 (09·12·15·18시 시작) */
-    public static final int SLOTS_PER_SITE = 4;
+    /** 시간대 8개 (00·03·…·21시 시작, 3시간씩) */
+    public static final int SLOTS_PER_SITE = 8;
 
     private SiteResults() {
     }
@@ -50,7 +50,7 @@ public final class SiteResults {
     /** 지점 하나의 4개 시간대 */
     public static final class SiteGroup {
         public final int sensorNo;
-        /** 09·12·15·18시 순 */
+        /** 00·03·06·09·12·15·18·21시 순 */
         public final List<SiteSlot<Issue>> slots;
         public final int candidateSlots;
         public final int totalResponses;

@@ -111,7 +111,7 @@ public final class MainActivity extends FieldPages
       boardSensor = state.getInt("boardSensor", 7);
       boardHour = state.getInt("boardHour", 12);
       formSensor = state.getInt("formSensor");
-      formHour = state.getInt("formHour");
+      formHour = state.getInt("formHour", NO_SLOT);
       promptSensor = state.getInt("prompt");
       mapState = state.getBundle("mapState");
       following = state.getBoolean("following", true);
@@ -514,10 +514,8 @@ public final class MainActivity extends FieldPages
   }
 
   private void openQuest(Quest q) {
-    formSensor = q.sensorNo;
-    formHour = q.slotStartHour;
     invitation = null;
-    go("feedback");
+    openFormAt(q.sensorNo, q.slotStartHour);
   }
 
   private void toggleBubble() {
