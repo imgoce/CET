@@ -57,14 +57,24 @@ public interface TeamDb {
 
     // ── §09 피드백 ────────────────────────────────────────────────
 
-    /** 서버 기준 오늘(KST) 이 센서에서 본인 근거가 있는 3시간대. 실패: INVALID_INPUT, USER_NOT_FOUND */
+    /** 서버 기준 오늘(KST) 이 센서에서 본인 근거가 있는 3시간대 (8구간 중). 실패: INVALID_INPUT, USER_NOT_FOUND */
     void getFeedbackSlots(UUID userId, int sensorNo, Callback<FeedbackSlots> callback);
 
     /**
-     * 피드백 저장 + 보상(근거 30~59: 12, 60~89: 15, 90+: 18, 하루 60개 한도).
-     * 실패: FEEDBACK_EXPIRED, NOT_ELIGIBLE, FEEDBACK_EXISTS, INVALID_INPUT, ID_CONFLICT, USER_NOT_FOUND
+     * 피드백 저장 + 보상 (§09 r4). 근거 1건부터. 기본 1~29건 3+floor(3N/10), 30~59: 12, 60~89: 15, 90+: 18,
+     * 사진 연결 시 +2, 하루 60개 한도. 실패: FEEDBACK_EXPIRED, NOT_ELIGIBLE, FEEDBACK_EXISTS, INVALID_INPUT,
+     * ID_CONFLICT, USER_NOT_FOUND
      */
     void submitFeedback(FeedbackInput input, Callback<FeedbackResult> callback);
+
+    /**
+     * 현장 사진 한 장을 팀 저장소에 올린다 (§09 r4). 키는 '{userId}/{feedbackId}.jpg' 이고, 게시 전이면 같은 키를 덮어쓴다.
+     * 성공하면 그 키로 submitFeedback 한다. 실패: DB_UNAVAILABLE(재시도 가능), INVALID_INPUT
+     */
+    void uploadFeedbackPhoto(UUID userId, UUID feedbackId, byte[] jpeg, Callback<String> callback);
+
+    /** 게시되지 않은 임시 사진을 지운다. 게시된 사진은 지워지지 않는다 (실패로 돌아온다) */
+    void deleteFeedbackPhoto(String photoKey, Callback<Boolean> callback);
 
     // ── §10·07·12 조회 ────────────────────────────────────────────
 

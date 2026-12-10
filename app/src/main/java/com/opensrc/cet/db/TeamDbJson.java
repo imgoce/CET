@@ -93,7 +93,8 @@ final class TeamDbJson {
                 .put("feltTemp", in.feltTemp.name())
                 .put("feltHumidity", in.feltHumidity.name())
                 .put("issues", issues)
-                .put("memo", nullable(in.memo));
+                .put("memo", nullable(in.memo))
+                .put("photoKey", nullable(in.photoKey));
     }
 
     private static Object nullable(Object value) {
@@ -192,7 +193,8 @@ final class TeamDbJson {
                     s.getInt("evidenceCount"),
                     s.getBoolean("alreadySubmitted"),
                     s.getBoolean("canSubmit"),
-                    s.getInt("previewFood")));
+                    s.getInt("previewFood"),
+                    s.optInt("previewFoodWithPhoto", s.getInt("previewFood"))));
         }
         return new FeedbackSlots(LocalDate.parse(o.getString("collectionDate")), slots);
     }
@@ -273,6 +275,14 @@ final class TeamDbJson {
     // ── §12 게시판 ─────────────────────────────────────────────
 
     static FeedbackBoard feedbackBoard(JSONObject o) throws JSONException {
+        return feedbackBoard(o, null);
+    }
+
+    /**
+     * @param photoBaseUrl 사진 키 앞에 붙일 공개 열람 주소 (끝에 '/'). null 이면 키를 그대로 둔다.
+     *                     서버가 photoUrl 을 직접 주면 그 값을 쓴다.
+     */
+    static FeedbackBoard feedbackBoard(JSONObject o, String photoBaseUrl) throws JSONException {
         List<BoardDay> days = new ArrayList<>();
         JSONArray d = o.getJSONArray("days");
         for (int i = 0; i < d.length(); i++) {
@@ -293,12 +303,21 @@ final class TeamDbJson {
                         FeltTemp.valueOf(post.getString("feltTemp")),
                         FeltHumidity.valueOf(post.getString("feltHumidity")),
                         issues,
-                        optString(post, "memo")));
+                        optString(post, "memo"),
+                        photoUrl(post, photoBaseUrl)));
             }
             days.add(new BoardDay(LocalDate.parse(day.getString("collectionDate")), posts));
         }
         return new FeedbackBoard(LocalDate.parse(o.getString("asOfDate")), o.getString("siteName"),
                 days, analysisInputs(o.getJSONObject("analysis")));
+    }
+
+    private static String photoUrl(JSONObject post, String photoBaseUrl) throws JSONException {
+        String url = optString(post, "photoUrl");
+        if (url != null && !url.isEmpty()) return url;
+        String key = optString(post, "photoKey");
+        if (key == null || key.isEmpty()) return null;
+        return photoBaseUrl == null ? key : photoBaseUrl + key;
     }
 
     // ── §12 현장 의뢰 ──────────────────────────────────────────

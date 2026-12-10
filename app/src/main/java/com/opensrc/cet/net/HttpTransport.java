@@ -36,4 +36,10 @@ public interface HttpTransport {
      * @param body   POST 본문. GET 이면 null
      */
     Response send(String method, String url, Map<String, String> headers, String body) throws IOException;
+
+    /** 이진 본문(사진 등)을 보낸다. 기본 구현은 지원하지 않는다 (실제 전송 구현만 재정의). */
+    default Response sendBytes(String method, String url, Map<String, String> headers, byte[] body)
+            throws IOException {
+        throw new IOException("binary body not supported by this transport");
+    }
 }

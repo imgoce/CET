@@ -44,8 +44,17 @@ public class SupabaseTeamDbTest {
         String url;
         String body;
         Map<String, String> headers;
+        String method;
+        byte[] bytes;
         Response response;
         IOException failure;
+
+        @Override
+        public Response sendBytes(String method, String url, Map<String, String> headers, byte[] body) throws IOException {
+            this.method = method;
+            this.bytes = body;
+            return send(method, url, headers, null);
+        }
 
         @Override
         public Response send(String method, String url, Map<String, String> headers, String body) throws IOException {
@@ -397,5 +406,94 @@ public class SupabaseTeamDbTest {
         assertTrue(r.data.responseCounts.get(0).needsFeedback);
         assertEquals(10, r.data.responseCounts.get(1).responseN);
         assertFalse(r.data.responseCounts.get(1).needsFeedback);
+    }
+
+    // ── r4: 8개 시간대 · 근거 1건 · 사진 한 장 ──────────────────────────────
+
+    @Test
+    public void r4_사진_업로드는_사용자_피드백UUID_키로_덮어쓰기_허용() {
+        http.response = new HttpTransport.Response(200, "{\"Key\":\"feedback-photos/x\"}");
+        UUID user = UUID.fromString("10000000-0000-4000-8000-000000000001");
+        UUID feedback = UUID.fromString("10000000-0000-4000-8000-000000000009");
+        byte[] jpeg = {(byte) 0xFF, (byte) 0xD8, (byte) 0xFF, (byte) 0xD9};
+
+        TeamDbResult<String> r = await(cb -> db(false).uploadFeedbackPhoto(user, feedback, jpeg, cb));
+
+        assertTrue(r.ok);
+        assertEquals(user + "/" + feedback + ".jpg", r.data);
+        assertEquals("https://example.supabase.co/storage/v1/object/feedback-photos/" + r.data, http.url);
+        assertEquals("POST", http.method);
+        assertEquals("image/jpeg", http.headers.get("Content-Type"));
+        assertEquals("true", http.headers.get("x-upsert"));
+        assertEquals("sb_publishable_test", http.headers.get("apikey"));
+        assertEquals(4, http.bytes.length);
+    }
+
+    @Test
+    public void r4_사진_업로드_실패는_재시도_가능_여부를_알려준다() {
+        http.failure = new IOException("offline");
+        TeamDbResult<String> offline = await(cb -> db(false).uploadFeedbackPhoto(UUID.randomUUID(), UUID.randomUUID(),
+                new byte[] {1}, cb));
+        assertFalse(offline.ok);
+        assertEquals(TeamDbErrorCode.DB_UNAVAILABLE, offline.error.code);
+        assertTrue(offline.error.retryable);
+
+        http.failure = null;
+        http.response = new HttpTransport.Response(403, "{\"message\":\"new row violates row-level security policy\"}");
+        TeamDbResult<String> denied = await(cb -> db(false).uploadFeedbackPhoto(UUID.randomUUID(), UUID.randomUUID(),
+                new byte[] {1}, cb));
+        assertFalse(denied.ok);
+        assertEquals(TeamDbErrorCode.INVALID_INPUT, denied.error.code);
+        assertFalse(denied.error.retryable);
+    }
+
+    @Test
+    public void r4_피드백_요청에_photoKey_와_시간대_0시() throws Exception {
+        FeedbackInput in = new FeedbackInput(UUID.randomUUID(), UUID.randomUUID(), 7, LocalDate.parse("2026-12-10"), 0,
+                FeltTemp.COLD, FeltHumidity.OK, Collections.singletonList(Issue.NONE), null, "u/f.jpg");
+        JSONObject json = TeamDbJson.feedbackInput(in);
+        assertEquals(0, json.getInt("slotStartHour"));
+        assertEquals("u/f.jpg", json.getString("photoKey"));
+        FeedbackInput noPhoto = new FeedbackInput(UUID.randomUUID(), UUID.randomUUID(), 7, LocalDate.parse("2026-12-10"), 21,
+                FeltTemp.COLD, FeltHumidity.OK, Collections.singletonList(Issue.NONE), null);
+        assertTrue(TeamDbJson.feedbackInput(noPhoto).isNull("photoKey"));
+    }
+
+    @Test
+    public void r4_시간대_조회는_사진_포함_예상값도_읽는다() {
+        http.response = new HttpTransport.Response(200, "{\"collectionDate\":\"2026-12-10\",\"slots\":["
+                + "{\"slotStartHour\":0,\"evidenceCount\":1,\"alreadySubmitted\":false,\"canSubmit\":true,"
+                + "\"previewFood\":3,\"previewFoodWithPhoto\":5}]}");
+        TeamDbResult<FeedbackSlots> r = await(cb -> db(false).getFeedbackSlots(UUID.randomUUID(), 7, cb));
+        assertTrue(r.ok);
+        assertEquals(0, r.data.slots.get(0).slotStartHour);
+        assertEquals(3, r.data.slots.get(0).previewFood(false));
+        assertEquals(5, r.data.slots.get(0).previewFood(true));
+    }
+
+    @Test
+    public void r4_게시판_00시_사진_URL과_8구간_요약() throws Exception {
+        http.response = new HttpTransport.Response(200, "{\"asOfDate\":\"2026-12-10\",\"siteName\":\"sensor 07\","
+                + "\"days\":[{\"collectionDate\":\"2026-12-10\",\"posts\":["
+                + "{\"feedbackId\":\"10000000-0000-4000-8000-000000000007\",\"submittedAt\":\"2026-12-09T15:30:00+00:00\","
+                + "\"evidenceCount\":1,\"feltTemp\":\"COLD\",\"feltHumidity\":\"OK\",\"issues\":[\"NONE\"],\"memo\":null,"
+                + "\"photoKey\":\"u1/f7.jpg\"},"
+                + "{\"feedbackId\":\"10000000-0000-4000-8000-000000000006\",\"submittedAt\":\"2026-12-09T15:10:00+00:00\","
+                + "\"evidenceCount\":2,\"feltTemp\":\"OK\",\"feltHumidity\":\"OK\",\"issues\":[\"NONE\"],\"memo\":null,"
+                + "\"photoKey\":null}]}],"
+                + "\"analysis\":{\"samples\":[],\"feedbacks\":[],"
+                + "\"responseCounts\":[{\"sensorNo\":7,\"slotStartHour\":0,\"responseN\":2,\"needsFeedback\":true}]}}");
+
+        TeamDbResult<FeedbackBoard> r = await(cb -> db(false).getFeedbackBoard(7, 0, null, cb));
+
+        assertTrue(r.ok);
+        assertEquals(0, new JSONObject(http.body).getInt("p_slot_start_hour"));
+        assertEquals("https://example.supabase.co/storage/v1/object/public/feedback-photos/u1/f7.jpg",
+                r.data.days.get(0).posts.get(0).photoUrl);
+        assertNull(r.data.days.get(0).posts.get(1).photoUrl);
+        // "Unknown review slot" 없이 00–03시 요약이 나온다
+        assertEquals(7, r.data.summary.sensorNo);
+        assertEquals(0, r.data.summary.slotStartHour);
+        assertEquals(2, r.data.summary.responseN);
     }
 }

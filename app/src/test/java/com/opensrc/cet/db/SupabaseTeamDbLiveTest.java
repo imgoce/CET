@@ -101,6 +101,7 @@ public class SupabaseTeamDbLiveTest {
         assertEquals(30, noon.evidenceCount);
         assertTrue(noon.canSubmit);
         assertEquals(12, noon.previewFood);
+        assertEquals(14, noon.previewFoodWithPhoto);   // r4: 사진 한 장 +2
 
         // 5. 피드백 제출 → 12개, 잔액 20, 응답 수 +1
         FeedbackInput fb = new FeedbackInput(UUID.randomUUID(), user.userId, 20, today, 12,
@@ -133,6 +134,52 @@ public class SupabaseTeamDbLiveTest {
                 .put("p_request_id", UUID.randomUUID().toString()), TeamDbJson::feedResult));
         assertEquals(19, feed.pet.foodBalance);
 
+        // 8-1. r4 사진 글: 15시대 근거 1건 → 3 + 사진 2 = 5개. 같은 UUID 재전송은 글·사진·보상 1번
+        Instant late = today.atTime(15, 0).atZone(ZoneId.of("Asia/Seoul")).toInstant()
+                .plusSeconds(60L * new java.util.Random().nextInt(150));
+        Measurement m15 = new Measurement(20, "B8:27:EB:00:00:20", late, late.plusSeconds(2),
+                -60, 21.5, null, 700, null, null, null);
+        CollectionInput in15 = new CollectionInput(UUID.randomUUID(), user.userId, UUID.randomUUID(), late,
+                20, m15, PublicRoute.UPLOADED, 2000L);
+        assertTrue(ok(db.invoke("commit_collection", p -> p
+                .put("p_input", TeamDbJson.collectionInput(in15)).put("p_test", false), TeamDbJson::collectionResult)).credited);
+        UUID photoPost = UUID.randomUUID();
+        byte[] jpeg = {(byte) 0xFF, (byte) 0xD8, (byte) 0xFF, (byte) 0xE0, 0, 0x10, 'J', 'F', 'I', 'F', 0, (byte) 0xFF, (byte) 0xD9};
+        TeamDbResult<String>[] uploaded = new TeamDbResult[1];
+        db.uploadFeedbackPhoto(user.userId, photoPost, jpeg, r -> uploaded[0] = r);
+        String photoKey = ok(uploaded[0]);
+        assertEquals(user.userId + "/" + photoPost + ".jpg", photoKey);
+        FeedbackInput withPhoto = new FeedbackInput(photoPost, user.userId, 20, today, 15,
+                FeltTemp.OK, FeltHumidity.OK, Collections.singletonList(Issue.NONE), null, photoKey);
+        FeedbackResult photoResult = ok(db.invoke("submit_feedback", p -> p
+                .put("p_input", TeamDbJson.feedbackInput(withPhoto)), TeamDbJson::feedbackResult));
+        assertEquals(1, photoResult.evidenceCount);
+        assertEquals(5, photoResult.awardedFood);
+        assertEquals(24, photoResult.foodBalance);
+        assertEquals(photoResult.responseBefore + 1, photoResult.responseAfter);   // 사진은 응답 수에 더하지 않는다
+        FeedbackResult photoReplay = ok(db.invoke("submit_feedback", p -> p
+                .put("p_input", TeamDbJson.feedbackInput(withPhoto)), TeamDbJson::feedbackResult));
+        assertTrue(photoReplay.replayed);
+        assertEquals(24, photoReplay.foodBalance);
+        //    게시된 사진은 지울 수 없다
+        TeamDbResult<Boolean>[] deleted = new TeamDbResult[1];
+        db.deleteFeedbackPhoto(photoKey, r -> deleted[0] = r);
+        assertFalse(deleted[0].ok);
+        TeamDbResult<FeedbackBoard>[] photoBoard = new TeamDbResult[1];
+        db.getFeedbackBoard(20, 15, today, r -> photoBoard[0] = r);
+        BoardPost photoPostRow = null;
+        for (BoardPost post : ok(photoBoard[0]).days.get(0).posts) if (post.feedbackId.equals(photoPost)) photoPostRow = post;
+        assertNotNull(photoPostRow);
+        assertEquals(1, photoPostRow.evidenceCount);
+        assertNotNull("다른 학생도 열 수 있는 사진 URL", photoPostRow.photoUrl);
+        try {
+            java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(photoPostRow.photoUrl).openConnection();
+            assertEquals(200, c.getResponseCode());
+            c.disconnect();
+        } catch (java.io.IOException e) {
+            throw new AssertionError(e);
+        }
+
         Ranking ranking = ok(db.invoke("get_ranking", p -> p.put("p_user_id", user.userId.toString()), TeamDbJson::ranking));
         assertEquals(nickname, ranking.me.nickname);
 
@@ -145,7 +192,7 @@ public class SupabaseTeamDbLiveTest {
         AnalysisInputs inputs = ok(db.invoke("get_analysis_inputs", p -> p.put("p_as_of_date", today.toString()),
                 TeamDbJson::analysisInputs));
         assertFalse(inputs.feedbacks.isEmpty());
-        assertEquals(34 * 4, inputs.responseCounts.size());
+        assertEquals(34 * 8, inputs.responseCounts.size());   // r4: 34곳 × 8구간
 
         FeedbackBoard board = ok(db.invoke("get_feedback_board", p -> p.put("p_sensor_no", 20)
                 .put("p_slot_start_hour", 12).put("p_collection_date", today.toString()), TeamDbJson::feedbackBoard));
@@ -153,7 +200,7 @@ public class SupabaseTeamDbLiveTest {
         boolean mine = false;
         for (BoardPost post : board.days.get(0).posts) mine |= post.feedbackId.equals(fb.feedbackId);
         assertTrue("내 글이 게시판에 보인다", mine);
-        assertEquals(4, board.analysis.responseCounts.size());
+        assertEquals(8, board.analysis.responseCounts.size());
 
         // 9. 현장 의뢰: 목록은 응답 10건 미만만, 지난 날짜 안내는 show=false
         FieldQuests quests = ok(db.invoke("get_field_quests", p -> p, TeamDbJson::fieldQuests));
@@ -165,8 +212,8 @@ public class SupabaseTeamDbLiveTest {
         assertFalse(past.show);
         //    지금이 시간대 안이고 그 시간대 의뢰가 있으면: 첫 요청만 true, 다른 폰의 같은 키는 false
         int hour = java.time.ZonedDateTime.now(ZoneId.of("Asia/Seoul")).getHour();
-        if (hour >= 9 && hour < 21) {
-            int slot = 9 + (hour - 9) / 3 * 3;
+        {   // r4: 하루 8구간 모두 의뢰 대상 (자정~새벽 포함)
+            int slot = hour / 3 * 3;
             for (Quest q : quests.quests) {
                 if (q.slotStartHour != slot) continue;
                 QuestPrompt first = ok(db.invoke("claim_quest_prompt", p -> p.put("p_user_id", user.userId.toString())

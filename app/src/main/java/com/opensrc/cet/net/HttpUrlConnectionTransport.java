@@ -25,6 +25,11 @@ public final class HttpUrlConnectionTransport implements HttpTransport {
 
     @Override
     public Response send(String method, String url, Map<String, String> headers, String body) throws IOException {
+        return sendBytes(method, url, headers, body == null ? null : body.getBytes(StandardCharsets.UTF_8));
+    }
+
+    @Override
+    public Response sendBytes(String method, String url, Map<String, String> headers, byte[] body) throws IOException {
         HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
         try {
             conn.setRequestMethod(method);
@@ -47,7 +52,7 @@ public final class HttpUrlConnectionTransport implements HttpTransport {
 
             if (body != null) {
                 try (OutputStream out = conn.getOutputStream()) {
-                    out.write(body.getBytes(StandardCharsets.UTF_8));
+                    out.write(body);
                 }
             }
 

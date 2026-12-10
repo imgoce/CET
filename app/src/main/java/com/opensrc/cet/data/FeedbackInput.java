@@ -17,7 +17,7 @@ public final class FeedbackInput {
     public final int sensorNo;
     /** KST 수집일 (getFeedbackSlots 의 collectionDate) */
     public final LocalDate collectionDate;
-    /** 9·12·15·18 */
+    /** 0·3·6·9·12·15·18·21 */
     public final int slotStartHour;
     public final FeltTemp feltTemp;
     public final FeltHumidity feltHumidity;
@@ -25,10 +25,19 @@ public final class FeedbackInput {
     public final List<Issue> issues;
     /** 최대 100자(코드포인트). 공백만 있으면 null 로 저장된다 */
     public final String memo;
+    /** 첨부 사진 한 장의 저장 키 ('{userId}/{feedbackId}.jpg'). 미첨부면 null (계약서 r4 §09) */
+    public final String photoKey;
 
     public FeedbackInput(UUID feedbackId, UUID userId, int sensorNo, LocalDate collectionDate,
                          int slotStartHour, FeltTemp feltTemp, FeltHumidity feltHumidity,
                          List<Issue> issues, String memo) {
+        this(feedbackId, userId, sensorNo, collectionDate, slotStartHour, feltTemp, feltHumidity, issues, memo, null);
+    }
+
+    public FeedbackInput(UUID feedbackId, UUID userId, int sensorNo, LocalDate collectionDate,
+                         int slotStartHour, FeltTemp feltTemp, FeltHumidity feltHumidity,
+                         List<Issue> issues, String memo, String photoKey) {
+        this.photoKey = photoKey;
         this.feedbackId = Objects.requireNonNull(feedbackId, "feedbackId");
         this.userId = Objects.requireNonNull(userId, "userId");
         this.sensorNo = sensorNo;

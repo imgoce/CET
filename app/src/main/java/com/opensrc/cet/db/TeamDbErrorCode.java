@@ -18,7 +18,7 @@ public enum TeamDbErrorCode {
     // 피드백 (§09)
     /** 수집일(KST)이 지나서 새 글을 쓸 수 없음 (v1.5.1) */
     FEEDBACK_EXPIRED,
-    /** 이 센서·수집일·시간대의 본인 근거가 30건 미만 (v1.5.1) */
+    /** 이 센서·수집일·시간대의 본인 근거가 1건 미만 (r4, 이전 30건) */
     NOT_ELIGIBLE,
     /** 같은 사용자·센서·수집일·시간대에 이미 글이 있음 (v1.5.1) */
     FEEDBACK_EXISTS,

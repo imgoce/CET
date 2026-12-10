@@ -65,7 +65,14 @@ public final class SupabaseTeamDb implements TeamDb {
         T parse(JSONObject json) throws JSONException;
     }
 
+    /** 현장 사진 버킷 (계약서 r4 §09). 키 = '{userId}/{feedbackId}.jpg' */
+    static final String PHOTO_BUCKET = "feedback-photos";
+
     private final String rpcBaseUrl;
+    /** Storage 쓰기 주소: …/storage/v1/object/feedback-photos/ */
+    private final String photoObjectUrl;
+    /** Storage 공개 읽기 주소: …/storage/v1/object/public/feedback-photos/ */
+    private final String photoPublicUrl;
     private final String apiKey;
     private final boolean testMode;
     private final HttpTransport transport;
@@ -81,7 +88,10 @@ public final class SupabaseTeamDb implements TeamDb {
     SupabaseTeamDb(String supabaseUrl, String publishableKey, boolean testMode, HttpTransport transport,
                    Executor networkExecutor, Executor callbackExecutor) {
         String base = Objects.requireNonNull(supabaseUrl, "supabaseUrl");
-        this.rpcBaseUrl = (base.endsWith("/") ? base.substring(0, base.length() - 1) : base) + "/rest/v1/rpc/";
+        String root = base.endsWith("/") ? base.substring(0, base.length() - 1) : base;
+        this.rpcBaseUrl = root + "/rest/v1/rpc/";
+        this.photoObjectUrl = root + "/storage/v1/object/" + PHOTO_BUCKET + "/";
+        this.photoPublicUrl = root + "/storage/v1/object/public/" + PHOTO_BUCKET + "/";
         this.apiKey = Objects.requireNonNull(publishableKey, "publishableKey");
         this.testMode = testMode;
         this.transport = Objects.requireNonNull(transport, "transport");
@@ -130,6 +140,69 @@ public final class SupabaseTeamDb implements TeamDb {
                 TeamDbJson::feedbackResult, callback);
     }
 
+    /** 사진 키: 한 글(피드백 UUID)당 한 장. 교체·재시도는 같은 키를 덮어쓴다 (게시 전까지) */
+    public static String photoKey(UUID userId, UUID feedbackId) {
+        return userId + "/" + feedbackId + ".jpg";
+    }
+
+    @Override
+    public void uploadFeedbackPhoto(UUID userId, UUID feedbackId, byte[] jpeg, Callback<String> callback) {
+        Objects.requireNonNull(callback, "callback");
+        String key = photoKey(userId, feedbackId);
+        networkExecutor.execute(() -> {
+            TeamDbResult<String> result;
+            try {
+                Map<String, String> headers = storageHeaders();
+                headers.put("Content-Type", "image/jpeg");
+                headers.put("x-upsert", "true");
+                HttpTransport.Response response = transport.sendBytes("POST", photoObjectUrl + key, headers, jpeg);
+                result = response.status >= 200 && response.status < 300
+                        ? TeamDbResult.success(key) : TeamDbResult.<String>failure(storageError(response));
+            } catch (IOException e) {
+                result = TeamDbResult.failure(TeamDbErrorCode.DB_UNAVAILABLE, "사진을 올리지 못했어요: " + e.getMessage(), true);
+            }
+            TeamDbResult<String> done = result;
+            callbackExecutor.execute(() -> callback.onResult(done));
+        });
+    }
+
+    @Override
+    public void deleteFeedbackPhoto(String photoKey, Callback<Boolean> callback) {
+        Objects.requireNonNull(callback, "callback");
+        networkExecutor.execute(() -> {
+            TeamDbResult<Boolean> result;
+            try {
+                HttpTransport.Response response = transport.send("DELETE", photoObjectUrl + photoKey, storageHeaders(), null);
+                result = response.status >= 200 && response.status < 300
+                        ? TeamDbResult.success(true) : TeamDbResult.<Boolean>failure(storageError(response));
+            } catch (IOException e) {
+                result = TeamDbResult.failure(TeamDbErrorCode.DB_UNAVAILABLE, e.getMessage(), true);
+            }
+            TeamDbResult<Boolean> done = result;
+            callbackExecutor.execute(() -> callback.onResult(done));
+        });
+    }
+
+    /** Storage 오류: 5xx·연결 문제는 재시도 가능, 그 밖(정책 거부·형식)은 입력 오류 */
+    static TeamDbError storageError(HttpTransport.Response response) {
+        String message = "";
+        try {
+            message = new JSONObject(response.body).optString("message", "");
+        } catch (JSONException ignored) {
+            // 본문이 JSON 이 아니면 상태 코드로만 판단
+        }
+        if (response.status >= 500 || response.status == 408 || response.status == 429) {
+            return new TeamDbError(TeamDbErrorCode.DB_UNAVAILABLE, "사진 저장소 오류 (" + response.status + ") " + message, true);
+        }
+        return new TeamDbError(TeamDbErrorCode.INVALID_INPUT, "사진을 저장할 수 없어요 (" + response.status + ") " + message, false);
+    }
+
+    private Map<String, String> storageHeaders() {
+        Map<String, String> headers = new HashMap<>();
+        headers.put("apikey", apiKey);
+        return headers;
+    }
+
     // ── §10·07·12 조회 ───────────────────────────────────────────
 
     @Override
@@ -156,7 +229,7 @@ public final class SupabaseTeamDb implements TeamDb {
                 .put("p_sensor_no", sensorNo)
                 .put("p_slot_start_hour", slotStartHour)
                 .put("p_collection_date", collectionDate == null ? JSONObject.NULL : collectionDate.toString()),
-                json -> withSummary(TeamDbJson.feedbackBoard(json), sensorNo, slotStartHour), callback);
+                json -> withSummary(TeamDbJson.feedbackBoard(json, photoPublicUrl), sensorNo, slotStartHour), callback);
     }
 
     /**
@@ -164,13 +237,13 @@ public final class SupabaseTeamDb implements TeamDb {
      * 요청한 센서·시간대 한 칸을 고른다. 날짜 필터는 분석 입력에 적용하지 않는다 (계약서 §12).
      */
     static FeedbackBoard withSummary(FeedbackBoard board, int sensorNo, int slotStartHour) {
-        // 서버는 이 센서의 4행만 준다. ⑤ 집계는 34×4행을 모두 요구하므로 나머지는 0건으로 채운다
+        // 서버는 이 센서의 8행만 준다. ⑤ 집계는 34×8행을 모두 요구하므로 나머지는 0건으로 채운다
         // (요청한 한 칸만 쓰므로 결과에 영향 없음)
         List<SlotResponseCount> counts = new ArrayList<>(board.analysis.responseCounts);
         Set<Integer> present = new HashSet<>();
         for (SlotResponseCount c : counts) present.add(c.sensorNo * 100 + c.slotStartHour);
         for (int sensor = 1; sensor <= 34; sensor++) {
-            for (int hour = 9; hour <= 18; hour += 3) {
+            for (int hour : com.opensrc.cet.analysis.FeedbackRules.SLOT_STARTS) {
                 if (!present.contains(sensor * 100 + hour)) counts.add(new SlotResponseCount(sensor, hour, 0, true));
             }
         }
