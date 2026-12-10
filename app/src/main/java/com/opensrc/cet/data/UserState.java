@@ -5,7 +5,7 @@ import java.util.UUID;
 
 /**
  * 사용자와 펫, 수집 진행도 (계약서 §08).
- * Total 은 승인된 기여 누계, Remainder 는 Total 을 5로 나눈 나머지(진행도 0/5~4/5 표시용).
+ * Total 은 승인된 기여 누계, Remainder 는 오늘(KST) 해당 지역 승인 횟수를 5로 나눈 나머지.
  */
 public final class UserState {
     public final UUID userId;

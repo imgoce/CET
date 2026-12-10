@@ -18,6 +18,9 @@ import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
+import java.util.HashSet;
+import com.opensrc.cet.map.SensorMarkers;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -28,11 +31,12 @@ import org.maplibre.android.maps.Projection;
 /** Screen coordinates always come from the same MapLibre camera as the underlying roads. */
 final class CampusMarkers extends View {
   private final PetArt art;
-  private final int level;
-  private final String costume;
+  private int level;
+  private String costume;
   private final float dp;
   private final int primary;
   private final Paint text = new Paint(Paint.ANTI_ALIAS_FLAG);
+  private final Set<Integer> stale = new HashSet<>();
   private final Paint pins = new Paint(Paint.ANTI_ALIAS_FLAG);
   private final List<RectF> occupied = new ArrayList<>();
   private final double[] places, placePixels;
@@ -100,12 +104,14 @@ final class CampusMarkers extends View {
   }
 
   void setStations(List<MapMarker> sensors) {
+    stale.clear();
     shadow.clear();
     int[] numbers = new int[sensors.size()];
     double[] points = new double[numbers.length * 2];
     for (int i = 0; i < numbers.length; i++) {
       MapMarker m = sensors.get(i);
       numbers[i] = m.sensorNo;
+      if (SensorMarkers.isLongUnreceived(m, java.time.Instant.now())) stale.add(m.sensorNo);
       if (Boolean.TRUE.equals(m.isShadow)) shadow.add(m.sensorNo);
       points[2*i] = m.latitude;
       points[2*i+1] = m.longitude;
@@ -117,6 +123,12 @@ final class CampusMarkers extends View {
   }
 
   void attach(MapLibreMap map) { this.map = map; invalidate(); }
+  void updatePet(PetState state) {
+    level = (int) state.level;
+    costume = state.equippedCostume;
+    invalidate();
+  }
+
   void setPet(LatLng point) { pet = point; invalidate(); }
   void select(int sensor, PetEnvironment env) { selected = sensor; environment = env; invalidate(); }
 
@@ -149,7 +161,9 @@ final class CampusMarkers extends View {
     }
     drawStations(c);
     if (pos != null) {
+      art.weather(c, pos.x-32*dp, pos.y-62*dp, 64*dp, 60*dp, environment, 8);
       art.draw(c, pos.x, pos.y-29*dp, 67*dp, level, costume, environment);
+      if (PetArt.animates(environment)) postInvalidateDelayed(75);
       if (bubbleTitle != null) drawBubble(c, pos);
     }
   }
@@ -206,6 +220,12 @@ final class CampusMarkers extends View {
           : SensorRegistry.isCourseSensor(sensorNos[i]) ? 0xff2b7a78 : 0xff665568);
       c.drawCircle(x,y,12.7f*dp,pins);
       c.drawText(String.valueOf(sensorNos[i]),x,y-(text.ascent()+text.descent())/2,text);
+      if (stale.contains(sensorNos[i])) {
+        float width = text.measureText("장기 미수신") / 2 + 4*dp;
+        pins.setColor(0xff514c52);
+        c.drawRoundRect(x-width,y+16*dp,x+width,y+32*dp,4*dp,4*dp,pins);
+        c.drawText("장기 미수신",x,y+28*dp,text);
+      }
       if (shadow.contains(sensorNos[i])) {
         pins.setColor(0xff865600);
         c.drawCircle(x-12*dp, y+12*dp, 7*dp, pins);

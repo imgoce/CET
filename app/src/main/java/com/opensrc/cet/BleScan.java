@@ -55,7 +55,7 @@ final class BleScan {
     void observed(Measurement m);
 
     /** 팀 DB 저장 성공 응답. 잔액·잔여 횟수를 바로 반영하고 새 지급이 있으면 2초 알린다 (RW-7, NF-2) */
-    void saved(com.opensrc.cet.data.CollectionResult result);
+    void credited(com.opensrc.cet.data.CollectionResult result);
 
     void changed();
   }
@@ -86,7 +86,7 @@ final class BleScan {
   /** 이번 수집에서 전송한 측정 수와, 그중 서버가 개인 기여로 승인한 수 */
   int sentCount, creditedCount;
   /** 마지막 유효 패킷을 받은 시각 (EX-3 30초 미수신 안내) */
-  long lastValidClock;
+  long lastSignal;
 
   boolean active;
   int completed;
@@ -213,7 +213,7 @@ final class BleScan {
     active = true;
     windowStart = Instant.now();
     windowStartClock = android.os.SystemClock.elapsedRealtime();
-    lastValidClock = windowStartClock;
+    lastSignal = windowStartClock;
     handler.postDelayed(closeWindow, WINDOW_MS);
     // EX-1: 스캔 중 블루투스가 꺼지면 수집을 멈추고 켜기 안내를 띄운다
     context.registerReceiver(bluetoothState,
@@ -238,7 +238,7 @@ final class BleScan {
 
   /** EX-3: 수집 중 30초 동안 유효 패킷이 없었는지 */
   boolean silent() {
-    return active && android.os.SystemClock.elapsedRealtime() - lastValidClock >= 30_000;
+    return active && android.os.SystemClock.elapsedRealtime() - lastSignal >= 30_000;
   }
 
   /** 중지 시 끝나지 않은 구간은 버린다 */
@@ -303,7 +303,7 @@ final class BleScan {
     buffer.add(m.get());
     visible.put(m.get().sensorNo, m.get());
     names.put(m.get().sensorNo, name);
-    lastValidClock = android.os.SystemClock.elapsedRealtime();
+    lastSignal = android.os.SystemClock.elapsedRealtime();
     host.changed();
   }
 
@@ -402,9 +402,9 @@ final class BleScan {
       text.append(all.get(i).sensorNo);
     }
     if (candidate != null) {
-      text.append("\n기여 후보 · 가까운 센서 ").append(candidate).append(" (서버 승인 대기)");
+      text.append("\n가장 가까운 수집 지점 · 센서 ").append(candidate).append(" (서버 승인 대기)");
     } else if (fix == null) {
-      text.append("\n기기 위치가 없어 기여 후보 없이 표본만 저장해요.");
+      text.append("\n현재 위치를 확인할 수 없어 환경값만 저장해요.");
     } else {
       text.append("\n새 기여 후보 없음 · 표본만 저장해요.");
     }
@@ -461,16 +461,16 @@ final class BleScan {
         } else {
           transfer = "센서 " + sensor + " 표본 저장 완료 · 기여 아님";
         }
-        if (r != null) host.saved(r);
+        if (r != null && record.draft.userId.equals(host.userId())) host.credited(r);
         break;
       case QUEUED_PUBLIC:
-        transfer = "센서 " + sensor + " 공용 서버 연결 실패 · 기기에 보관 후 재시도";
+        transfer = "센서 " + sensor + " 전송 대기 · 기기에 보관했어요";
         break;
       case PUBLIC_UNKNOWN:
         transfer = "센서 " + sensor + " 공용 저장 확인 필요 · 자동 재전송 보류";
         break;
       case PUBLIC_INPUT_ERROR:
-        transfer = "센서 " + sensor + " 입력 오류 (400) · " + (error == null ? "" : error + " · ") + "이 기록은 제외했어요";
+        transfer = "센서 " + sensor + " 측정값 오류 · 이 기록은 제외했어요";
         break;
       case QUEUED_TEAM_DB:
         transfer = "센서 " + sensor + " 팀 DB 연결 실패 · 기기에 보관 후 재시도";

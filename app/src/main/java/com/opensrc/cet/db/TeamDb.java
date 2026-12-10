@@ -4,6 +4,7 @@ import com.opensrc.cet.data.AnalysisInputs;
 import com.opensrc.cet.data.CollectionInput;
 import com.opensrc.cet.data.CollectionResult;
 import com.opensrc.cet.data.DrawResult;
+import com.opensrc.cet.data.DailyQuests;
 import com.opensrc.cet.data.EquipResult;
 import com.opensrc.cet.data.FeedResult;
 import com.opensrc.cet.data.FeedbackInput;
@@ -45,6 +46,8 @@ public interface TeamDb {
     void loginByNickname(String nickname, Callback<UserState> callback);
 
     /** 기기에 저장된 userId 로 자동 접속. 실패: USER_NOT_FOUND */
+    void getDailyQuests(UUID userId, Callback<DailyQuests> callback);
+
     void getUserState(UUID userId, Callback<UserState> callback);
 
     // ── §06·07 수집 저장 ──────────────────────────────────────────

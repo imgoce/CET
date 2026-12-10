@@ -22,8 +22,6 @@ import java.util.*;
  * 센서 위치는 공용 API 1(② SensorMapRepository)에서 가져온다. 서버 결과는 나중에(메인 스레드)
  * 도착하므로 변경 함수는 {@link Done} 콜백으로 끝을 알린다.
  *
- * <p>실제 BLE 수집 코드가 아직 없어서 수집 화면과 그 수집에 붙는 현장 피드백은 기기 안의 모의
- * 기록(account)으로만 동작한다. 모의 피드백은 서버로 보내지 않고 먹이도 주지 않는다.
  */
 final class FieldStore {
   /** error 가 null 이면 성공 */
@@ -38,7 +36,7 @@ final class FieldStore {
   final SharedPreferences device;
   final ReviewField review;
   private final Context context;
-  private final TeamDb db;
+  final TeamDb db;
   private final SensorMapRepository sensors;
   SharedPreferences account;
   UUID id;
@@ -65,7 +63,11 @@ final class FieldStore {
     db = AppServices.teamDb();
     sensors = SensorMapRepository.get(c);
     String active = device.getString("active", null);
-    if (active != null) use(UUID.fromString(active), device.getString("activeName", ""));
+    if (active != null) {
+      use(UUID.fromString(active), device.getString("activeName", ""));
+      user = cachedUser();
+      offline = user != null;
+    }
   }
 
   /** 서버에서 새 값이 도착했을 때 화면을 다시 그리게 한다 */
@@ -84,6 +86,51 @@ final class FieldStore {
     device.edit().putString("active", uuid.toString()).putString("activeName", name).apply();
   }
 
+  boolean offline;
+  String cachedTime() {
+    long at = account == null ? 0 : account.getLong("savedAt", 0);
+    return at == 0 ? "저장된 펫 정보가 없어요." :
+        "마지막 동기화 " + java.time.format.DateTimeFormatter.ofPattern("MM.dd HH:mm")
+            .withZone(ZoneId.of("Asia/Seoul")).format(Instant.ofEpochMilli(at));
+  }
+
+  private void cacheUser() {
+    PetState p = user.pet;
+    account.edit().putLong("level", p.level).putLong("progress", p.progress)
+        .putLong("food", p.foodBalance).putLong("draws", p.drawCount).putLong("price", p.nextDrawCost)
+        .putString("stage", p.stage.name()).putString("equipped", p.equippedCostume)
+        .putStringSet("owned", new HashSet<>(p.ownedCostumes))
+        .putLong("normal", user.normalTotal).putLong("shadow", user.shadowTotal)
+        .putInt("normalRem", user.normalRemainder).putInt("shadowRem", user.shadowRemainder)
+        .putLong("savedAt", System.currentTimeMillis()).apply();
+  }
+
+  private UserState cachedUser() {
+    if (!account.contains("savedAt")) return null;
+    PetState p = new PetState(account.getLong("level", 1), account.getLong("progress", 0),
+        account.getLong("food", 0), PetStage.valueOf(account.getString("stage", "EGG")),
+        account.getLong("draws", 0), account.getLong("price", 50),
+        new ArrayList<>(account.getStringSet("owned", Collections.emptySet())), account.getString("equipped", null));
+    return new UserState(id, nickname, p, account.getLong("normal", 0), account.getLong("shadow", 0),
+        account.getInt("normalRem", 0), account.getInt("shadowRem", 0));
+  }
+
+  private UUID pendingRequest(String action) {
+    String previous = account.getString(action, null);
+    if (previous != null) return UUID.fromString(previous);
+    UUID request = UUID.randomUUID();
+    account.edit().putString(action, request.toString()).apply();
+    return request;
+  }
+
+  static java.time.LocalDate today() {
+    return java.time.LocalDate.now(ZoneId.of("Asia/Seoul"));
+  }
+
+  boolean progressIsCurrent() {
+    return account != null && today().toString().equals(account.getString("quotaDate", ""));
+  }
+
   private void signedIn(UserState u) {
     if (!u.userId.equals(id)) {
       env = null;
@@ -91,6 +138,9 @@ final class FieldStore {
     }
     use(u.userId, u.nickname);
     user = u;
+    account.edit().putString("quotaDate", today().toString()).apply();
+    offline = false;
+    cacheUser();
     HungerReminder.selectPet(context, u.userId.toString());
   }
 
@@ -155,6 +205,7 @@ final class FieldStore {
             signedIn(r.data);
             done.run(null);
           } else {
+            offline = r.error != null && r.error.retryable;
             done.run(message(r.error));
           }
         });
@@ -175,12 +226,30 @@ final class FieldStore {
         id == null ? new UUID(0, 0) : id, nickname == null ? "" : nickname, empty, 0, 0, 0, 0);
   }
 
+  void applyCollection(CollectionResult result) {
+    if (result.replayed || user == null) {
+      refreshUser(error -> onChange.run());
+      return;
+    }
+    account.edit().putString("quotaDate", today().toString()).apply();
+    UserState u = user;
+    PetState p = u.pet;
+    PetState updated = new PetState(p.level, p.progress, result.foodBalance, p.stage,
+        p.drawCount, p.nextDrawCost, p.ownedCostumes, p.equippedCostume);
+    user = new UserState(id, nickname, updated,
+        u.normalTotal + (result.isShadowBefore ? 0 : 1), u.shadowTotal + (result.isShadowBefore ? 1 : 0),
+        result.normalRemainder, result.shadowRemainder);
+    cacheUser();
+    refreshUser(error -> onChange.run());
+  }
+
   private void setPet(PetState pet) {
     UserState u = state();
     user =
         new UserState(
             u.userId, u.nickname, pet, u.normalTotal, u.shadowTotal,
             u.normalRemainder, u.shadowRemainder);
+    cacheUser();
   }
 
   // ---------- 먹이·뽑기·장착 (GR, CS) ----------
@@ -189,9 +258,10 @@ final class FieldStore {
     UUID who = id;
     db.feedPet(
         who,
-        UUID.randomUUID(),
+        pendingRequest("feedRequest"),
         r -> {
           if (!who.equals(id)) return;
+          if (r.ok || r.error == null || !r.error.retryable) account.edit().remove("feedRequest").apply();
           if (!r.ok) {
             done.run(message(r.error));
             return;
@@ -206,9 +276,10 @@ final class FieldStore {
     UUID who = id;
     db.drawCostume(
         who,
-        UUID.randomUUID(),
+        pendingRequest("drawRequest"),
         r -> {
           if (!who.equals(id)) return;
+          if (r.ok || r.error == null || !r.error.retryable) account.edit().remove("drawRequest").apply();
           if (!r.ok) {
             done.run(null, message(r.error));
             return;
@@ -257,120 +328,6 @@ final class FieldStore {
           setPet(r.data.pet);
           done.run(null);
         });
-  }
-
-  // ---------- 수집 결과 반영 (RW-6·7, NF-2) ----------
-
-  /**
-   * 팀 DB 수집 저장 성공 응답의 잔액·잔여 횟수를 바로 반영한다 (저장 성공 후 1초 이내, NF-2).
-   * 재생 응답(replayed)은 최초 당시 값일 수 있어 서버에서 다시 읽는다 (§13 재시도 규약).
-   */
-  void applyCollection(CollectionResult r) {
-    if (r == null || user == null) return;
-    if (r.replayed) {
-      refreshUser(error -> { if (error == null) onChange.run(); });
-      return;
-    }
-    PetState p = user.pet;
-    user = new UserState(user.userId, user.nickname,
-        new PetState(p.level, p.progress, r.foodBalance, p.stage, p.drawCount, p.nextDrawCost,
-            p.ownedCostumes, p.equippedCostume),
-        user.normalTotal + (r.credited && !r.isShadowBefore ? 1 : 0),
-        user.shadowTotal + (r.credited && r.isShadowBefore ? 1 : 0),
-        r.normalRemainder, r.shadowRemainder);
-    onChange.run();
-  }
-
-  private void applyBalance(long foodBalance) {
-    if (user == null) return;
-    PetState p = user.pet;
-    setPet(new PetState(p.level, p.progress, foodBalance, p.stage, p.drawCount, p.nextDrawCost,
-        p.ownedCostumes, p.equippedCostume));
-  }
-
-  // ---------- 현장 피드백 (FB-1~3, RW-4·7) ----------
-
-  interface Got<T> {
-    void run(T data, String error);
-  }
-
-  /** FB-1: 이 센서에서 오늘 내 승인 기록이 있는 시간대와 근거 건수 */
-  void feedbackSlots(int sensorNo, Got<FeedbackSlots> done) {
-    UUID who = id;
-    db.getFeedbackSlots(who, sensorNo, r -> {
-      if (!who.equals(id)) return;
-      done.run(r.ok ? r.data : null, r.ok ? null : message(r.error));
-    });
-  }
-
-  private static String pendingKey(int sensorNo, java.time.LocalDate date, int hour) {
-    return "fb.pending." + sensorNo + "." + date + "." + hour;
-  }
-
-  /**
-   * FB-3: 제출. 같은 묶음(센서·수집일·시간대)을 다시 보내면 처음 발급한 feedbackId 를 재사용해
-   * 응답 유실 뒤 재전송해도 글·지급이 한 번만 반영된다 (NF-6).
-   */
-  void submitFeedback(int sensorNo, java.time.LocalDate date, int hour, FeltTemp temp,
-      FeltHumidity humidity, List<Issue> issues, String memo, Got<FeedbackResult> done) {
-    UUID who = id;
-    String key = pendingKey(sensorNo, date, hour);
-    String saved = account.getString(key, null);
-    UUID feedbackId = saved == null ? UUID.randomUUID() : UUID.fromString(saved);
-    account.edit().putString(key, feedbackId.toString()).apply();
-    FeedbackInput input;
-    try {
-      input = new FeedbackInput(feedbackId, who, sensorNo, date, hour, temp, humidity, issues, memo);
-    } catch (IllegalArgumentException bad) {
-      done.run(null, "입력값을 확인해 주세요.");
-      return;
-    }
-    db.submitFeedback(input, r -> {
-      if (!who.equals(id)) return;
-      if (r.ok) {
-        if (r.data.replayed) refreshUser(error -> onChange.run());
-        else applyBalance(r.data.foodBalance);
-        done.run(r.data, null);
-      } else {
-        // 서버가 거절한 요청은 다음에 새 UUID 로 보낸다. 연결 실패는 같은 UUID 로 재시도한다.
-        if (!r.error.retryable) account.edit().remove(key).apply();
-        done.run(null, message(r.error));
-      }
-    });
-  }
-
-  /** FB-4·AG-5: 게시판 (다른 학생 글 포함, summary 는 ⑤ 분석 결과) */
-  void board(int sensorNo, int hour, Got<FeedbackBoard> done) {
-    UUID who = id;
-    db.getFeedbackBoard(sensorNo, hour, null, r -> {
-      if (who != null && !who.equals(id)) return;
-      done.run(r.ok ? r.data : null, r.ok ? null : message(r.error));
-    });
-  }
-
-  // ---------- 현장 의뢰 (FQ-1·2) ----------
-
-  private FieldQuests quests;
-
-  FieldQuests quests() {
-    return quests;
-  }
-
-  void loadQuests(Done done) {
-    if (review != null) return;
-    db.getFieldQuests(r -> {
-      if (r.ok) quests = r.data;
-      done.run(r.ok ? null : message(r.error));
-    });
-  }
-
-  /** FQ-2-1: 서버가 이 학생의 첫 안내로 승인했을 때만 show=true */
-  void claimQuest(java.time.LocalDate date, int sensorNo, int hour, Got<QuestPrompt> done) {
-    UUID who = id;
-    db.claimQuestPrompt(who, date, sensorNo, hour, r -> {
-      if (!who.equals(id)) return;
-      done.run(r.ok ? r.data : null, r.ok ? null : message(r.error));
-    });
   }
 
   // ---------- 랭킹 (RK) ----------
@@ -451,8 +408,30 @@ final class FieldStore {
         .putString("rx.site", siteName).putLong("rx.at", m.collectedAt.toEpochMilli());
     edit.putString("rx.temp", m.temperatureC == null ? null : m.temperatureC.toString());
     edit.putString("rx.humidity", m.humidityRh == null ? null : m.humidityRh.toString());
-    edit.apply();
+    if (m.eco2Ppm == null) edit.remove("rx.eco2"); else edit.putInt("rx.eco2", m.eco2Ppm);
+    edit.putLong("rx.displayAt", System.currentTimeMillis()).apply();
     onChange.run();
+    if (device.getBoolean("airEffect", false) && m.eco2Ppm != null && m.eco2Ppm >= 1000)
+      new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> onChange.run(), 2050);
+  }
+
+  private final Set<Integer> siteLookups = new HashSet<>();
+
+  void observed(Measurement m) {
+    String key = "siteName." + m.sensorNo;
+    String cached = device.getString(key, null);
+    received(m, cached == null ? "센서 " + m.sensorNo : cached);
+    if (cached != null || !siteLookups.add(m.sensorNo)) return;
+    UUID owner = id;
+    db.getSiteEnvironment(m.sensorNo, result -> {
+      siteLookups.remove(m.sensorNo);
+      if (!result.ok) return;
+      device.edit().putString(key, result.data.siteName).apply();
+      if (owner.equals(id) && account.getInt("rx.sensor", 0) == m.sensorNo) {
+        account.edit().putString("rx.site", result.data.siteName).apply();
+        onChange.run();
+      }
+    });
   }
 
   SiteEnvironment lastReceived() {
@@ -463,7 +442,7 @@ final class FieldStore {
     String temp = account.getString("rx.temp", null), humidity = account.getString("rx.humidity", null);
     return new SiteEnvironment(account.getInt("rx.sensor", 0), account.getString("rx.site", ""),
         temp == null ? null : Double.valueOf(temp), at,
-        humidity == null ? null : Double.valueOf(humidity), at, null, null);
+        humidity == null ? null : Double.valueOf(humidity), at, account.contains("rx.eco2") ? account.getInt("rx.eco2", 0) : null, at);
   }
 
   PetEnvironment petEnvironment() {
@@ -474,7 +453,9 @@ final class FieldStore {
       r.include(
           e.sensorNo, e.temperatureC, e.tempMeasuredAt, e.humidityRh, e.humidityMeasuredAt,
           e.eco2Ppm, e.eco2MeasuredAt);
-      return PetEnvironment.resolve(r.temperatureState().name(), r.humidityState().name());
+      PetEnvironment base = PetEnvironment.resolve(r.temperatureState().name(), r.humidityState().name());
+      return base.withCough(device.getBoolean("airEffect", false), e.eco2Ppm, Instant.ofEpochMilli(account.getLong("rx.displayAt", 0)));
+
     } catch (IllegalArgumentException unregistered) {
       return PetEnvironment.resolve("MISSING", "MISSING");
     }
@@ -495,22 +476,20 @@ final class FieldStore {
         return "입력값을 확인해 주세요.";
       case INSUFFICIENT_FOOD:
         return "먹이가 부족해요.";
-      case FEEDBACK_EXPIRED:
-        return "수집한 날에만 작성할 수 있어요. 오늘 다시 수집해 주세요.";
-      case NOT_ELIGIBLE:
-        return "근거가 30건 이상이어야 작성할 수 있어요.";
-      case FEEDBACK_EXISTS:
-        return "이 센서·시간대에는 이미 글을 썼어요.";
       case LEVEL_LOCKED:
         return "성체가 되는 Lv.16에 열려요.";
       case ALL_OWNED:
         return "코스튬을 모두 모았어요.";
       case NOT_OWNED:
         return "보유하지 않은 코스튬이에요.";
+      case FEEDBACK_EXISTS: return "이 시간대에는 이미 의견을 등록했어요.";
+      case FEEDBACK_EXPIRED: return "수집 당일에만 의견을 등록할 수 있어요.";
+      case NOT_ELIGIBLE: return "이 시간대의 수집 근거가 부족해요.";
+      case ID_CONFLICT: return "저장 결과가 달라졌어요. 화면을 다시 열어 확인해 주세요.";
       case DB_UNAVAILABLE:
         return "연결 실패, 다시 시도해 주세요.";
       default:
-        return e.retryable ? "연결 실패, 다시 시도해 주세요." : "요청을 처리하지 못했어요. (" + e.code + ")";
+        return e.retryable ? "연결 실패, 다시 시도해 주세요." : "요청을 처리하지 못했어요. 잠시 후 다시 시도해 주세요.";
     }
   }
 

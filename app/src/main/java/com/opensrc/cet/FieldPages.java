@@ -18,14 +18,11 @@ import java.util.*;
 
 abstract class FieldPages extends Ui {
   FieldStore store;
+  String rewardMessage;
   LinearLayout body;
   String screen;
   int boardSensor = 7, boardHour = 12;
   int formSensor, formHour;
-
-  void enterReview() {
-    startActivity(new android.content.Intent(this, MainActivity.class).putExtra("uiReview", true));
-  }
 
   boolean preview() { return store.review != null; }
 
@@ -124,8 +121,8 @@ abstract class FieldPages extends Ui {
               }));
     }
     gap(body, 12);
-    add(body, button("로그인 없이 UI 테스트", false, this::enterReview));
-    copy(body, "같은 닉네임으로 다른 기기에서 접속하면 같은 펫을 이어서 키워요.");
+
+    copy(body, "닉네임만으로 접속해요. 닉네임을 아는 사람은 다른 기기에서도 같은 펫을 이용할 수 있어요.");
   }
 
   void setEnabledAll(LinearLayout group, boolean enabled) {
@@ -144,6 +141,16 @@ abstract class FieldPages extends Ui {
 
   void pet() {
     page("내 펫");
+    if (rewardMessage != null) {
+      TextView reward = txt(rewardMessage, 16, primary, true);
+      add(body, reward);
+      String shown = rewardMessage;
+      reward.postDelayed(() -> {
+        reward.setVisibility(View.GONE);
+        if (Objects.equals(shown, rewardMessage)) rewardMessage = null;
+      }, 2000);
+    }
+    if (store.offline) copy(body, "오프라인 · " + store.cachedTime());
     UserState u = store.state();
     PetState p = u.pet;
     eyebrow(body, u.nickname + "의 탐사 일지");
@@ -181,22 +188,30 @@ abstract class FieldPages extends Ui {
                       return;
                     }
                     PetState next = store.state().pet;
+                    if (next.stage != p.stage) {
+                      LinearLayout panel = column();
+                      scene(panel, next, 165);
+                      panel.startAnimation(android.view.animation.AnimationUtils.loadAnimation(this, R.anim.pet_evolution_grow));
+                      new AlertDialog.Builder(this).setTitle(stage(next.stage) + "로 진화했어요!").setView(panel)
+                          .setPositiveButton("확인", null).show();
+                      return;
+                    }
                     toast(
-                        next.stage != p.stage
-                            ? "진화했어요! " + stage(next.stage) + " Lv." + next.level
-                            : next.level > p.level ? "레벨 업! Lv." + next.level : "먹이를 1개 먹었어요.");
+                        next.level > p.level ? "레벨 업! Lv." + next.level : "먹이를 1개 먹었어요.");
                   });
             });
     feedButton[0] = feed;
     if (preview() || p.foodBalance < 1) inactive(feed);
     add(c, feed);
-    heading(body, "승인된 수집 기여");
+    heading(body, "오늘의 수집 진행도");
+    int normal = store.progressIsCurrent() ? u.normalRemainder : 0;
+    int shadow = store.progressIsCurrent() ? u.shadowRemainder : 0;
     LinearLayout quota = card(body);
-    add(quota, txt("일반 지역   " + u.normalRemainder + " / 5", 15, ink, true));
-    bar(quota, u.normalRemainder, 5);
+    add(quota, txt("일반 지역   " + normal + " / 5", 15, ink, true));
+    bar(quota, normal, 5);
     gap(quota, 8);
-    add(quota, txt("음영 지역   " + u.shadowRemainder + " / 5", 15, ink, true));
-    bar(quota, u.shadowRemainder, 5);
+    add(quota, txt("음영 지역   " + shadow + " / 5", 15, ink, true));
+    bar(quota, shadow, 5);
     gap(body, 12);
     add(body, button("탐사대 랭킹", false, () -> go("rank")));
   }
@@ -204,7 +219,8 @@ abstract class FieldPages extends Ui {
   String describeEnvironment() {
     PetEnvironment env = store.petEnvironment();
     String act =
-        env.action == PetEnvironment.Action.SWEAT
+        env.action == PetEnvironment.Action.COUGH ? "공기질에 반응해 기침해요"
+            : env.action == PetEnvironment.Action.SWEAT
             ? "더워서 땀이 나요"
             : env.action == PetEnvironment.Action.SHIVER ? "추워서 몸을 떨어요" : "편안한 모습이에요";
     return act
@@ -351,6 +367,68 @@ abstract class FieldPages extends Ui {
         }).show();
   }
 
+  private boolean sitesExpanded;
+
+  void dailyPage() {
+    page("일일 퀘스트");
+    LinearLayout target = body;
+    TextView loading = txt("오늘의 퀘스트를 불러오는 중…", 16, muted, false);
+    add(target, loading);
+    if (preview()) {
+      loading.setText("닉네임으로 접속하면 오늘의 퀘스트를 확인할 수 있어요.");
+      return;
+    }
+    store.db.getDailyQuests(store.id, result -> {
+      if (!current(target)) return;
+      if (!result.ok) { retry(target, loading, FieldStore.message(result.error)); return; }
+      DailyQuests q = result.data;
+      target.removeView(loading);
+      eyebrow(target, q.day + "  ·  매일 00:00 초기화 (한국시간)");
+      int total = q.firstFood + q.normalFood + q.shadowFood + q.feedbackFood;
+      add(target, txt("오늘 획득한 먹이 " + total + "개", 24, ink, true));
+      int completed = q.completedSites.size();
+      LinearLayout first = card(target);
+      add(first, txt("센서별 첫 수집", 17, ink, true));
+      copy(first, completed + " / " + q.sites.size() + "곳 · 새 지점마다 먹이 +2");
+      bar(first, completed, Math.max(1, q.sites.size()));
+      copy(first, "오늘 지급된 먹이 " + q.firstFood + "개");
+      LinearLayout details = column();
+      for (int n : q.sites) copy(details, (q.completedSites.contains(n) ? "✓ 획득 완료" : "미완료")
+          + "   ·   센서 " + n);
+      TextView toggleSites = button(sitesExpanded ? "지점 접기" : "지점별 달성 보기", false, () -> {});
+      toggleSites.setOnClickListener(v -> {
+        sitesExpanded = !sitesExpanded;
+        details.setVisibility(sitesExpanded ? View.VISIBLE : View.GONE);
+        toggleSites.setText(sitesExpanded ? "지점 접기" : "지점별 달성 보기");
+      });
+      add(first, toggleSites);
+      add(first, details);
+      details.setVisibility(sitesExpanded ? View.VISIBLE : View.GONE);
+      repeatQuest(target, "일반지역 수집", q.normal, 1, q.normalFood);
+      repeatQuest(target, "음영지역 수집", q.shadow, 2, q.shadowFood);
+      LinearLayout feedback = card(target);
+      add(feedback, txt("현장 피드백", 17, ink, true));
+      copy(feedback, "오늘 획득 " + q.feedbackFood + " / 60개");
+      bar(feedback, q.feedbackFood, 60);
+      if (q.feedbackFood >= 60) copy(feedback, "✓ 오늘의 피드백 보상을 모두 받았어요.");
+      else {
+        copy(feedback, "수집 근거에 따라 12~18개 · 오늘 최대 " + (60-q.feedbackFood) + "개 더 획득 가능");
+        add(feedback, button("피드백 작성", false, this::openForm));
+      }
+      add(target, button("새로고침", false, this::render));
+    });
+  }
+
+  private void repeatQuest(LinearLayout target, String title, int count, int reward, int earned) {
+    LinearLayout item = card(target);
+    add(item, txt(title + " · 반복", 17, ink, true));
+    int progress = count % 5;
+    copy(item, "오늘 " + count + "회 수집 · 지급된 먹이 " + earned + "개");
+    if (count >= 5) copy(item, "✓ 오늘 " + (count / 5) + "회차 달성");
+    bar(item, progress, 5);
+    copy(item, "다음 보상까지 " + (5-progress) + "회 · 먹이 +" + reward);
+  }
+
   void ranking() {
     page("탐사대 랭킹");
     if (preview()) { copy(body, "일반 모드에서 팀 랭킹을 확인할 수 있어요."); return; }
@@ -369,10 +447,6 @@ abstract class FieldPages extends Ui {
           });
       return;
     }
-    LinearLayout me = card(body);
-    eyebrow(me, "내 순위");
-    gap(me, 6);
-    addRankRow(me, r.me);
     heading(body, "상위 50명");
     copy(body, "레벨과 진행도가 같으면 같은 순위예요.");
     gap(body, 8);
@@ -381,6 +455,10 @@ abstract class FieldPages extends Ui {
       addRankRow(list, entry);
       gap(list, 8);
     }
+    LinearLayout me = card(body);
+    eyebrow(me, "내 순위");
+    gap(me, 6);
+    addRankRow(me, r.me);
   }
 
   private void addRankRow(LinearLayout parent, RankRow entry) {
@@ -394,7 +472,7 @@ abstract class FieldPages extends Ui {
     if (entry.rank >= 4 && entry.rank <= 10) plateSize.setMarginEnd(dp(24));
     player.addView(rankNameplate(entry), plateSize);
     gap(player, 2);
-    add(player, txt("Lv." + entry.level + " · " + entry.progress + "/" + (entry.level + 1),
+    add(player, txt(stage(entry.stage) + " · Lv." + entry.level + " · " + entry.progress + "/" + (entry.level + 1),
         12, muted, false));
   }
 
@@ -448,111 +526,86 @@ abstract class FieldPages extends Ui {
     return g;
   }
 
-  static final int[] HOURS = {9, 12, 15, 18};
-
-  /** 운영 모드의 등록 센서 1~34 */
-  static int[] allSensors() {
-    int[] all = new int[34];
-    for (int i = 0; i < 34; i++) all[i] = i + 1;
-    return all;
-  }
-
-  // ---------- 환경 개선 게시판 (FB-4, AG-4·5) ----------
-
-  private FeedbackBoard loadedBoard;
-  private String boardKey, boardError;
-
   void board() {
     page("환경 개선 게시판");
-    int[] sensors = preview() ? ReviewField.SENSORS : allSensors();
     LinearLayout filters = row();
     add(body, filters);
     weighted(filters, button("센서 " + boardSensor + " ▾", false, () ->
-        pick("게시판 센서", sensors, false, n -> { boardSensor = n; render(); })));
+        pick("게시판 센서", sensorNumbers(), false, n -> { boardSensor = n; render(); })));
     weighted(filters, button(ReviewField.slot(boardHour) + " ▾", false, () ->
-        pick("수집 시간대", HOURS, true, h -> { boardHour = h; render(); })));
-    if (preview()) {
-      List<ReviewField.Post> posts = store.review.posts(boardSensor, boardHour);
-      SiteSlot<Issue> summary = store.review.summary(boardSensor, boardHour, posts);
-      boardSummary(summary);
+        pick("수집 시간대", ReviewField.HOURS, true, h -> { boardHour = h; render(); })));
+    if (!preview()) {
       add(body, button("피드백 작성", true, this::openForm));
-      if (posts.isEmpty()) copy(body, "이 시간대에는 아직 의견이 없어요.");
-      java.time.LocalDate day = null;
-      for (ReviewField.Post post : posts) {
-        if (!post.day.equals(day)) { day = post.day; heading(body, day + " 수집"); }
-        LinearLayout c = card(body);
-        eyebrow(c, "제출 " + MainActivity.time(post.at) + " · 근거 " + post.evidence + "건");
-        gap(c, 4);
-        add(c, txt(post.text, 15, ink, false));
-        gap(body, 6);
-      }
-      return;
-    }
-    String key = boardSensor + "/" + boardHour;
-    if (!key.equals(boardKey)) {
-      boardKey = key;
-      loadedBoard = null;
-      boardError = null;
-      store.board(boardSensor, boardHour, (data, error) -> {
-        if (isFinishing() || !key.equals(boardKey)) return;
-        loadedBoard = data;
-        boardError = error;
-        if ("board".equals(screen)) render();
+      add(body, button("환경 개선 결과", false, () -> startActivity(
+          com.opensrc.cet.results.SiteResultsActivity.createIntent(this, boardSensor))));
+      LinearLayout target = body;
+      TextView status = txt("의견을 불러오는 중…", 15, muted, false);
+      add(target, status);
+      store.db.getFeedbackBoard(boardSensor, boardHour, null, r -> {
+        if (!current(target)) return;
+        if (!r.ok) { retry(target, status, FieldStore.message(r.error)); return; }
+        target.removeView(status);
+        FeedbackBoard board = r.data;
+        SiteSlot<Issue> slot = board.summary;
+        heading(target, board.siteName + " · " + ResultText.slot(boardHour)
+            + (slot == null ? "" : " · " + ResultText.status(slot.status)));
+        if (slot != null) {
+          copy(target, "최근 14일 의견 " + slot.responseN + "건 · 불편 " + slot.uncomfortableN
+              + "건 (" + ResultText.rate(slot.discomfortRate) + ") · 불편 접수 " + slot.distinctDiscomfortDays + "일");
+          if (!slot.topIssues.isEmpty()) copy(target, "주요 불편 · " + ResultText.topIssues(slot.topIssues));
+        }
+        if (board.days.isEmpty()) copy(target, "이 시간대에 등록된 의견이 없어요.");
+        for (BoardDay day : board.days) {
+          heading(target, day.collectionDate + " 수집");
+          for (BoardPost post : day.posts) {
+            LinearLayout item = card(target);
+            eyebrow(item, "제출 " + java.time.format.DateTimeFormatter.ofPattern("MM.dd HH:mm")
+                .withZone(java.time.ZoneId.of("Asia/Seoul")).format(post.submittedAt) + " · 수집 근거 " + post.evidenceCount + "건");
+            List<String> issues = new ArrayList<>();
+            for (Issue issue : post.issues) issues.add(ResultText.issue(issue));
+            copy(item, TEMP[post.feltTemp.ordinal()] + " · " + HUMID[post.feltHumidity.ordinal()]
+                + " · " + String.join(", ", issues));
+            if (post.memo != null && !post.memo.isEmpty()) copy(item, post.memo);
+          }
+        }
       });
-    }
-    if (loadedBoard == null) {
-      if (boardError == null) {
-        copy(body, "게시판을 불러오는 중…");
-      } else {
-        copy(body, boardError);
-        add(body, button("다시 시도", false, () -> { boardKey = null; render(); }));
-      }
-      add(body, button("피드백 작성", true, this::openForm));
       return;
     }
-    boardSummary(loadedBoard.summary);
-    add(body, button("피드백 작성", true, this::openForm));
-    add(body, button("환경 개선 결과 보기", false, () -> startActivity(
-        com.opensrc.cet.results.SiteResultsActivity.createIntent(this, null))));
-    boolean any = false;
-    for (BoardDay day : loadedBoard.days) {
-      if (day.posts.isEmpty()) continue;
-      any = true;
-      heading(body, day.collectionDate + " 수집");
-      for (BoardPost post : day.posts) {
-        LinearLayout c = card(body);
-        eyebrow(c, "제출 " + MainActivity.time(post.submittedAt) + " · 근거 " + post.evidenceCount + "건");
-        gap(c, 4);
-        add(c, txt(postText(post), 15, ink, false));
-        gap(body, 6);
-      }
-    }
-    if (!any) copy(body, "이 시간대에는 아직 의견이 없어요.");
-  }
-
-  /** AG-5: 제목 옆 판정, 점검 후보면 그 아래 14일 선정 근거 */
-  private void boardSummary(SiteSlot<Issue> s) {
-    String title = (preview() ? "센서 " + boardSensor : loadedBoard.siteName) + " · "
-        + ReviewField.slot(boardHour) + " · " + ResultText.status(s.status);
-    heading(body, title);
+    List<ReviewField.Post> posts = store.review.posts(boardSensor, boardHour);
+    SiteSlot<Issue> summary = store.review.summary(boardSensor, boardHour, posts);
+    heading(body, "센서 " + boardSensor + " · " + ReviewField.slot(boardHour) + " · " + ResultText.status(summary.status));
     LinearLayout totals = card(body);
-    if (s.status == com.opensrc.cet.analysis.SiteAggregator.Status.CANDIDATE) {
-      copy(totals, "최근 14일 유효 의견 " + s.responseN + "건 중 불편 " + s.uncomfortableN
-          + "건(" + ResultText.rate(s.discomfortRate) + ") · 불편이 접수된 날 " + s.distinctDiscomfortDays + "일");
-    } else {
-      copy(totals, "최근 14일 의견 " + s.responseN + "건 · 불편 비율 " + ResultText.rate(s.discomfortRate));
-    }
-    if (!s.topIssues.isEmpty()) copy(totals, "주요 불편 · " + ResultText.topIssues(s.topIssues));
+    copy(totals, "최근 14일 의견 " + summary.responseN + "건 중 불편 " + summary.uncomfortableN
+        + "건 (" + ResultText.rate(summary.discomfortRate) + ") · 불편 접수 " + summary.distinctDiscomfortDays + "일");
+    if (!summary.topIssues.isEmpty()) copy(totals, "주요 불편 · " + ResultText.topIssues(summary.topIssues));
     gap(body, 8);
+    add(body, button("피드백 작성", true, this::openForm));
+    if (posts.isEmpty()) copy(body, "이 시간대에는 아직 의견이 없어요.");
+    java.time.LocalDate day = null;
+    for (ReviewField.Post post : posts) {
+      if (!post.day.equals(day)) { day = post.day; heading(body, day + " 수집"); }
+      LinearLayout c = card(body);
+      eyebrow(c, "제출 " + MainActivity.time(post.at) + " · 근거 " + post.evidence + "건");
+      gap(c, 4);
+      add(c, txt(post.text, 15, ink, false));
+      gap(body, 6);
+    }
   }
 
-  private static String postText(BoardPost p) {
-    String[] temp = {"추워요", "적당해요", "더워요"};
-    String[] hum = {"건조해요", "적당해요", "습해요"};
-    List<String> issues = new ArrayList<>();
-    for (Issue i : p.issues) issues.add(ISSUE_LABELS[i.ordinal()]);
-    return temp[p.feltTemp.ordinal()] + " · " + hum[p.feltHumidity.ordinal()] + " · "
-        + String.join(", ", issues) + (p.memo == null ? "" : "\n" + p.memo);
+  private static final String[] TEMP = {"추워요", "적당해요", "더워요"};
+  private static final String[] HUMID = {"건조해요", "적당해요", "습해요"};
+
+  private int[] sensorNumbers() {
+    return preview() ? ReviewField.SENSORS : java.util.stream.IntStream.rangeClosed(1, 34).toArray();
+  }
+
+  private boolean current(LinearLayout target) {
+    return !isFinishing() && !isDestroyed() && body == target;
+  }
+
+  private void retry(LinearLayout target, TextView status, String message) {
+    status.setText(message);
+    add(target, button("다시 시도", false, this::render));
   }
 
   private void pick(String title, int[] values, boolean hours, java.util.function.IntConsumer select) {
@@ -567,183 +620,48 @@ abstract class FieldPages extends Ui {
   void openForm() {
     formSensor = 0;
     formHour = 0;
-    formSlots = null;
     go("feedback");
   }
-
-  /** 의뢰·게시판에서 센서를 정해 둔 채로 연다. 시간대는 작성자가 직접 고른다 (FB-1) */
-  void openForm(int sensorNo) {
-    formSensor = sensorNo;
-    formHour = 0;
-    formSlots = null;
-    go("feedback");
-  }
-
-  // ---------- 현장 피드백 작성 (FB-1~3, RW-7) ----------
-
-  static final String[] ISSUE_LABELS = {"개선 필요 없음", "그늘 없음", "바람 강함", "냄새", "앉을 곳 없음", "기타"};
-  private FeedbackSlots formSlots;
-  private String formError;
-  private boolean sending;
 
   void feedback() {
     page("현장 피드백 작성");
-    if (preview()) {
-      previewFeedback();
-      return;
-    }
-    eyebrow(body, "오늘 직접 수집한 기록만 근거가 돼요");
+    if (preview()) eyebrow(body, "테스트 수집일  " + ReviewField.DAY);
     heading(body, "어디에서 수집했나요?");
     LinearLayout c = card(body);
     add(c, button(formSensor == 0 ? "센서 선택" : "센서 " + formSensor + " ▾", false, () ->
-        pick("센서 선택", allSensors(), false, n -> {
-          formSensor = n; formHour = 0; formSlots = null; render();
-        })));
-    if (formSensor == 0) return;
-    if (formSlots == null) {
-      int asked = formSensor;
-      copy(c, formError == null ? "내 수집 기록을 확인하는 중…" : formError);
-      if (formError != null) add(c, button("다시 시도", false, () -> { formError = null; render(); }));
-      if (formError == null) store.feedbackSlots(asked, (data, error) -> {
-        if (isFinishing() || asked != formSensor) return;
-        formSlots = data;
-        formError = error;
-        if ("feedback".equals(screen)) render();
-      });
-      return;
-    }
-    if (formSlots.slots.isEmpty()) {
-      copy(c, "오늘 이 센서에서 인정받은 수집 기록이 없어요. 수집 후 다시 열어 주세요.");
-      return;
-    }
-    int[] hours = new int[formSlots.slots.size()];
-    for (int i = 0; i < hours.length; i++) hours[i] = formSlots.slots.get(i).slotStartHour;
-    add(c, button(formHour == 0 ? "수집 시간대 선택" : ReviewField.slot(formHour) + " ▾", false, () ->
-        // 고를 때마다 서버 근거를 다시 받는다. 창을 연 사이에 인정된 수집도 반영된다
-        pick("내 수집 기록이 있는 시간대", hours, true, h -> { formHour = h; formSlots = null; render(); })));
-    if (formHour == 0) return;
-    FeedbackSlot slot = null;
-    for (FeedbackSlot s : formSlots.slots) if (s.slotStartHour == formHour) slot = s;
-    if (slot == null) return;
-    int n = slot.evidenceCount;
-    if (slot.alreadySubmitted) {
-      copy(c, "이미 작성했어요 · 제출 근거 " + n + "건");
-      return;
-    }
-    if (!slot.canSubmit) {
-      copy(c, "근거 " + n + "/30건 · " + Math.max(0, 30 - n) + "건 더 수집하면 작성 가능");
-      add(c, button("다시 확인", false, () -> { formSlots = null; render(); }));
-      return;
-    }
-    copy(c, "근거 " + n + "건 · 이번 제출 보상 " + slot.previewFood + "개");
-    int sensor = formSensor, hour = formHour;
-    java.time.LocalDate date = formSlots.collectionDate;
-    feedbackForm((temp, humidity, issues, memo, msg, submit) -> {
-      if (sending) return;
-      sending = true;
-      inactive(submit);
-      msg.setText("제출 중…");
-      store.submitFeedback(sensor, date, hour, temp, humidity, issues, memo, (r, error) -> {
-        sending = false;
-        if (isFinishing()) return;
-        if (error != null) {
-          // 입력은 그대로 두고 사유만 보여 준다. 같은 버튼으로 같은 요청을 다시 보낸다.
-          msg.setText(error);
-          submit.setEnabled(true);
-          submit.setAlpha(1f);
-          return;
-        }
-        formSlots = null;
-        boardSensor = sensor;
-        boardHour = hour;
-        boardKey = null;
-        openBoard();
-        new AlertDialog.Builder(this).setTitle("피드백을 등록했어요")
-            .setMessage("먹이 " + r.awardedFood + "개 · " + r.responseBefore + "건 → " + r.responseAfter + "건")
-            .setPositiveButton("게시판 확인", null).show();
-      });
-    });
-  }
-
-  interface FormSubmit {
-    void run(FeltTemp temp, FeltHumidity humidity, List<Issue> issues, String memo, TextView msg,
-        TextView submit);
-  }
-
-  /** FB-2 입력칸. 체감 온도·습도 각 1개, 불편 사항 여러 개(‘개선 필요 없음’은 단독), 메모 100자 */
-  private void feedbackForm(FormSubmit onSubmit) {
-    RadioGroup temp = choices(body, "체감 온도",
-        new int[] {R.id.temp_cold, R.id.temp_ok, R.id.temp_hot}, "추워요", "적당해요", "더워요");
-    RadioGroup humidity = choices(body, "체감 습도",
-        new int[] {R.id.humidity_dry, R.id.humidity_ok, R.id.humidity_high}, "건조해요", "적당해요", "습해요");
-    heading(body, "불편한 점");
-    copy(body, "여러 개 선택할 수 있어요.");
-    int[] issueIds = {R.id.issue_none, R.id.issue_shade, R.id.issue_wind, R.id.issue_odor,
-        R.id.issue_seat, R.id.issue_other};
-    List<CheckBox> checks = new ArrayList<>();
-    LinearLayout issues = card(body);
-    for (int j = 0; j < ISSUE_LABELS.length; j += 2) {
-      LinearLayout pair = row();
-      add(issues, pair);
-      for (int k = j; k < j + 2; k++) {
-        CheckBox b = new CheckBox(this);
-        b.setId(issueIds[k]);
-        b.setText(ISSUE_LABELS[k]);
-        b.setMinHeight(dp(46));
-        weighted(pair, b);
-        checks.add(b);
-      }
-    }
-    for (int i = 0; i < checks.size(); i++) {
-      final int idx = i;
-      checks.get(i).setOnCheckedChangeListener((v, checked) -> {
-        if (!checked) return;
-        if (idx == 0) {
-          for (int j = 1; j < checks.size(); j++) checks.get(j).setChecked(false);
-        } else checks.get(0).setChecked(false);
-      });
-    }
-    heading(body, "메모 (선택)");
-    EditText memo = new EditText(this);
-    memo.setId(R.id.memo_field);
-    memo.setHint("100자 이내");
-    memo.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
-    add(body, memo);
-    TextView msg = txt("", 14, errorColor, true);
-    msg.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-    add(body, msg);
-    gap(body, 8);
-    TextView[] submit = new TextView[1];
-    submit[0] = button("피드백 제출", true, () -> {
-      int a = temp.indexOfChild(temp.findViewById(temp.getCheckedRadioButtonId())),
-          b = humidity.indexOfChild(humidity.findViewById(humidity.getCheckedRadioButtonId()));
-      List<Issue> selected = new ArrayList<>();
-      for (int i = 0; i < checks.size(); i++) if (checks.get(i).isChecked()) selected.add(Issue.values()[i]);
-      String note = memo.getText().toString().trim();
-      if (a < 0 || b < 0 || selected.isEmpty()) {
-        msg.setText("체감 온도와 습도, 불편한 점을 선택해 주세요.");
-        return;
-      }
-      if (note.codePointCount(0, note.length()) > 100) {
-        msg.setText("메모를 100자 이내로 줄여 주세요.");
-        return;
-      }
-      onSubmit.run(FeltTemp.values()[a], FeltHumidity.values()[b], selected,
-          note.isEmpty() ? null : note, msg, submit[0]);
-    });
-    add(body, submit[0]);
-    add(body, button("작성 닫기", false, this::onBackPressed));
-  }
-
-  private void previewFeedback() {
-    eyebrow(body, "테스트 수집일  " + ReviewField.DAY);
-    heading(body, "어디에서 수집했나요?");
-    LinearLayout c = card(body);
-    add(c, button(formSensor == 0 ? "센서 선택" : "센서 " + formSensor + " ▾", false, () ->
-        pick("센서 선택", ReviewField.SENSORS, false, n -> {
+        pick("센서 선택", sensorNumbers(), false, n -> {
           formSensor = n; formHour = 0; render();
         })));
     if (formSensor == 0) return;
+    if (!preview()) {
+      LinearLayout target = body;
+      TextView status = txt("수집 기록을 확인하고 있어요…", 15, muted, false);
+      add(c, status);
+      store.db.getFeedbackSlots(store.id, formSensor, r -> {
+        if (!current(target)) return;
+        if (!r.ok) { retry(c, status, FieldStore.message(r.error)); return; }
+        c.removeView(status);
+        FeedbackSlots slots = r.data;
+        if (slots.slots.isEmpty()) { copy(c, "오늘 이 지점에서 인정된 수집 기록이 없어요."); return; }
+        if (slots.slots.stream().noneMatch(slot -> slot.slotStartHour == formHour)) formHour = 0;
+        int[] available = slots.slots.stream().mapToInt(slot -> slot.slotStartHour).toArray();
+        add(c, button(formHour == 0 ? "수집 시간대 선택" : ResultText.slot(formHour), false,
+            () -> pick("수집 시간대", available, true, h -> { formHour = h; render(); })));
+        for (FeedbackSlot slot : slots.slots) {
+          if (slot.slotStartHour != formHour) continue;
+          if (slot.alreadySubmitted) { copy(c, "이미 의견을 제출했어요."); return; }
+          if (!slot.canSubmit) {
+            copy(c, "근거 " + slot.evidenceCount + "/30건 · "
+                + Math.max(0, 30-slot.evidenceCount) + "건 더 수집해 주세요.");
+            add(c, button("다시 확인", false, FieldPages.this::render));
+            return;
+          }
+          copy(c, "수집 근거 " + slot.evidenceCount + "건 · 예상 보상 먹이 " + slot.previewFood + "개");
+          editor(slots.collectionDate);
+        }
+      });
+      return;
+    }
     int[] hours = java.util.Arrays.stream(ReviewField.HOURS)
         .filter(h -> store.review.evidence(formSensor, h) > 0).toArray();
     add(c, button(formHour == 0 ? "수집 시간대 선택" : ReviewField.slot(formHour) + " ▾", false, () ->
@@ -759,19 +677,133 @@ abstract class FieldPages extends Ui {
       return;
     }
     copy(c, "근거 " + n + "건 · 이번 제출 보상 " + store.review.food(formSensor, formHour) + "개");
-    feedbackForm((temp, humidity, selected, note, msg, submit) -> {
-      List<String> issueNames = new ArrayList<>();
-      for (Issue issue : selected) issueNames.add(ISSUE_LABELS[issue.ordinal()]);
-      String[] t = {"추워요", "적당해요", "더워요"}, h = {"건조해요", "적당해요", "습해요"};
-      String text = t[temp.ordinal()] + " · " + h[humidity.ordinal()] + " · "
-          + String.join(", ", issueNames) + (note == null ? "" : "\n" + note);
-      String result = store.review.submit(formSensor, formHour, text,
-          temp != FeltTemp.OK || humidity != FeltHumidity.OK || !selected.contains(Issue.NONE), selected);
-      boardSensor = formSensor;
-      boardHour = formHour;
-      openBoard();
-      new AlertDialog.Builder(this).setTitle("테스트 피드백 결과").setMessage(result)
-          .setPositiveButton("게시판 확인", null).show();
-    });
+    editor(null);
   }
+
+  private void editor(java.time.LocalDate date) {
+    LinearLayout target = body;
+    UUID request = UUID.randomUUID();
+    RadioGroup temp =
+        choices(
+            body,
+            "체감 온도",
+            new int[] {R.id.temp_cold, R.id.temp_ok, R.id.temp_hot},
+            "추워요",
+            "적당해요",
+            "더워요");
+    RadioGroup humidity =
+        choices(
+            body,
+            "체감 습도",
+            new int[] {R.id.humidity_dry, R.id.humidity_ok, R.id.humidity_high},
+            "건조해요",
+            "적당해요",
+            "습해요");
+    heading(body, "불편한 점");
+    copy(body, "여러 개 선택할 수 있어요.");
+    String[] labels = {"개선 필요 없음", "그늘 없음", "바람 강함", "냄새", "앉을 곳 없음", "기타"};
+    int[] issueIds =
+        new int[] {
+          R.id.issue_none,
+          R.id.issue_shade,
+          R.id.issue_wind,
+          R.id.issue_odor,
+          R.id.issue_seat,
+          R.id.issue_other
+        };
+    List<CheckBox> checks = new ArrayList<>();
+    LinearLayout issues = card(body);
+    for (int j = 0; j < labels.length; j += 2) {
+      LinearLayout pair = row();
+      add(issues, pair);
+      for (int k = j; k < j + 2; k++) {
+        CheckBox b = new CheckBox(this);
+        b.setId(issueIds[k]);
+        b.setText(labels[k]);
+        b.setMinHeight(dp(46));
+        weighted(pair, b);
+        checks.add(b);
+      }
+    }
+    for (int i = 0; i < checks.size(); i++) {
+      final int idx = i;
+      checks
+          .get(i)
+          .setOnCheckedChangeListener(
+              (v, checked) -> {
+                if (!checked) return;
+                if (idx == 0) {
+                  for (int j = 1; j < checks.size(); j++) checks.get(j).setChecked(false);
+                } else checks.get(0).setChecked(false);
+              });
+    }
+    heading(body, "메모 (선택)");
+    EditText memo = new EditText(this);
+    memo.setId(R.id.memo_field);
+    memo.setHint("100자 이내");
+    memo.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+    add(body, memo);
+    TextView msg = txt("", 14, errorColor, true);
+    msg.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+    add(body, msg);
+    gap(body, 8);
+    add(
+        body,
+        button(
+            "피드백 제출",
+            true,
+            () -> {
+              int a = temp.indexOfChild(temp.findViewById(temp.getCheckedRadioButtonId())),
+                  b =
+                      humidity.indexOfChild(
+                          humidity.findViewById(humidity.getCheckedRadioButtonId()));
+              List<Issue> selected = new ArrayList<>();
+              for (int i = 0; i < checks.size(); i++)
+                if (checks.get(i).isChecked()) selected.add(Issue.values()[i]);
+              String note = memo.getText().toString();
+              if (a < 0 || b < 0 || selected.isEmpty()) {
+                msg.setText("체감 온도와 습도, 불편한 점을 선택해 주세요.");
+                return;
+              }
+              if (note.codePointCount(0, note.length()) > 100) {
+                msg.setText("메모를 100자 이내로 줄여 주세요.");
+                return;
+              }
+              if (!preview()) {
+                if (Boolean.TRUE.equals(msg.getTag())) return;
+                msg.setTag(true);
+                msg.setText("제출 중…");
+                FeedbackInput input = new FeedbackInput(request, store.id, formSensor, date, formHour,
+                    FeltTemp.values()[a], FeltHumidity.values()[b], selected, note);
+                store.db.submitFeedback(input, r -> {
+                  if (!current(target)) return;
+                  msg.setTag(false);
+                  if (!r.ok) { msg.setText(FieldStore.message(r.error)); return; }
+                  FeedbackResult result = r.data;
+                  boardSensor = result.sensorNo;
+                  boardHour = result.slotStartHour;
+                  store.refreshUser(error -> {});
+                  openBoard();
+                  new AlertDialog.Builder(this).setTitle("의견을 등록했어요")
+                      .setMessage("지급된 먹이 " + result.awardedFood + "개 · 최근 14일 의견 "
+                          + result.responseBefore + "건 → " + result.responseAfter + "건")
+                      .setPositiveButton("확인", null).show();
+                });
+                return;
+              }
+              List<String> issueNames = new ArrayList<>();
+              for (Issue issue : selected) issueNames.add(labels[issue.ordinal()]);
+              String text = ((RadioButton) temp.getChildAt(a)).getText() + " · "
+                  + ((RadioButton) humidity.getChildAt(b)).getText() + " · "
+                  + String.join(", ", issueNames) + (note.isEmpty() ? "" : "\n" + note);
+              String result = store.review.submit(formSensor, formHour, text,
+                  a != 1 || b != 1 || !selected.contains(Issue.NONE), selected);
+              boardSensor = formSensor;
+              boardHour = formHour;
+              openBoard();
+              new AlertDialog.Builder(this).setTitle("테스트 피드백 결과").setMessage(result)
+                  .setPositiveButton("게시판 확인", null).show();
+            }));
+  }
+
 }

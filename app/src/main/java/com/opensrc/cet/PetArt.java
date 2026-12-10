@@ -55,6 +55,26 @@ final class PetArt {
     }
   }
 
+  static boolean animates(PetEnvironment env) {
+    return env != null && (env.action == PetEnvironment.Action.SHIVER
+        || env.action == PetEnvironment.Action.SWEAT || env.background != PetEnvironment.Background.DEFAULT);
+  }
+
+  void weather(Canvas c, float left, float top, float width, float height, PetEnvironment env, int count) {
+    if (env == null || env.background == PetEnvironment.Background.DEFAULT) return;
+    boolean dry = env.background == PetEnvironment.Background.DESERT;
+    float phase = (android.os.SystemClock.uptimeMillis() % 3200L) / 3200f;
+    effect.setColor(dry ? 0xb5ae824a : 0xb56ca9bc);
+    float r = Math.min(width, height) * .018f;
+    for (int i = 0; i < count; i++) {
+      float u = (i * .618f + (dry ? phase : 0)) % 1f;
+      float v = (i * .382f + (dry ? 0 : phase)) % 1f;
+      float x = left + u * width, y = top + (.08f + .84f * v) * height;
+      if (dry) c.drawRoundRect(x, y, x + 4*r, y + r, r, r, effect);
+      else c.drawOval(x, y, x + r, y + 2.4f*r, effect);
+    }
+  }
+
   void draw(Canvas c, float x, float y, float size, int level,
             String costume, PetEnvironment environment) {
     c.save();
@@ -65,10 +85,9 @@ final class PetArt {
     // Keep the feet anchored as the sprite grows.
     c.translate(0, scale * 47 * (1 - height));
     c.scale(scale * height, scale * height);
-    boolean cold = stage != PetGrowth.Stage.EGG
-        && environment != null && environment.action == PetEnvironment.Action.SHIVER;
+    boolean cold = environment != null && environment.action == PetEnvironment.Action.SHIVER;
     if (cold) {
-      c.rotate(-5);
+      c.rotate((float) Math.sin(android.os.SystemClock.uptimeMillis() / 48.0) * 4f);
       effect.setColor(0xff6995b5);
       c.drawOval(-44, -10, -42, 2, effect);
       c.drawOval(42, -10, 44, 2, effect);
@@ -82,8 +101,15 @@ final class PetArt {
     int halfWidth = Math.round(45f * figure.getIntrinsicWidth() / figure.getIntrinsicHeight());
     figure.setBounds(-halfWidth, -43, halfWidth, 47);
     figure.draw(c);
-    if (stage != PetGrowth.Stage.EGG && environment != null
+    if (environment != null && environment.action == PetEnvironment.Action.COUGH) {
+      effect.setColor(0xffe1e7e9);
+      c.drawCircle(33, -8, 4, effect);
+      c.drawCircle(42, -12, 6, effect);
+    }
+    if (environment != null
         && environment.action == PetEnvironment.Action.SWEAT) {
+      float drift = (android.os.SystemClock.uptimeMillis() % 1000L) / 1000f;
+      c.translate(2f * drift, 20f * drift);
       effect.setColor(0xff357992);
       c.drawOval(26, -23, 32, -12, effect);
       effect.setColor(0xffc9f2fc);
