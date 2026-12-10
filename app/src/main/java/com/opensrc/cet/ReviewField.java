@@ -33,12 +33,11 @@ final class ReviewField {
   }
   boolean submitted(int sensor, int hour) { return prefs.contains(key(sensor, hour)); }
   int food(int sensor, int hour) { return food(sensor, hour, false); }
-  /** r4: 근거 1건부터 작성, 기본 먹이 + 사진 2개, 하루 피드백 먹이 60개 상한 */
+  /** r6.2: 근거 1건부터 작성, 사진 없이 20개·사진 한 장 30개, 하루 상한 없음 */
   int food(int sensor, int hour, boolean withPhoto) {
     if (submitted(sensor, hour)) return 0;
-    return com.opensrc.cet.pet.PetRewards.feedbackFood(evidence(sensor, hour), withPhoto, prefs.getInt("daily", 0));
+    return com.opensrc.cet.pet.PetRewards.feedbackFood(evidence(sensor, hour), withPhoto);
   }
-  int dailyLeft() { return Math.max(0, 60 - prefs.getInt("daily", 0)); }
 
   static final class Post {
     final LocalDate day;

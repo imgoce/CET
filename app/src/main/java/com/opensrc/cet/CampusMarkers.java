@@ -33,6 +33,7 @@ final class CampusMarkers extends View {
   private final PetArt art;
   private int level;
   private String costume;
+  private int stars;
   private final float dp;
   private final int primary;
   private final Paint text = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -70,6 +71,7 @@ final class CampusMarkers extends View {
     art = new PetArt(context);
     level = (int) state.level;
     costume = state.equippedCostume;
+    stars = state.stars(state.equippedCostume);
     selected = sensor;
     environment = env;
     dp = getResources().getDisplayMetrics().density;
@@ -126,6 +128,7 @@ final class CampusMarkers extends View {
   void updatePet(PetState state) {
     level = (int) state.level;
     costume = state.equippedCostume;
+    stars = state.stars(state.equippedCostume);
     invalidate();
   }
 
@@ -162,8 +165,7 @@ final class CampusMarkers extends View {
     drawStations(c);
     if (pos != null) {
       art.weather(c, pos.x-32*dp, pos.y-62*dp, 64*dp, 60*dp, environment, 8);
-      art.draw(c, pos.x, pos.y-29*dp, 67*dp, level, costume, environment);
-      if (PetArt.animates(environment)) postInvalidateDelayed(75);
+      if (art.draw(c, pos.x, pos.y-29*dp, 67*dp, level, costume, stars, environment)) postInvalidateDelayed(50);
       if (bubbleTitle != null) drawBubble(c, pos);
     }
   }

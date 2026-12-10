@@ -30,7 +30,13 @@ final class FieldStore {
   }
 
   interface Drawn {
-    void run(String costume, String error);
+    /** 성공이면 error == null. rarity 는 SSR/SR/R, stars 는 이번 결과의 0~3성 */
+    void run(String costume, String rarity, int stars, String error);
+  }
+
+  /** 먹이 한 번의 결과. 성공이면 result != null */
+  interface Fed {
+    void run(com.opensrc.cet.data.FeedResult result, String error);
   }
 
   final SharedPreferences device;
@@ -100,6 +106,7 @@ final class FieldStore {
         .putLong("food", p.foodBalance).putLong("draws", p.drawCount).putLong("price", p.nextDrawCost)
         .putString("stage", p.stage.name()).putString("equipped", p.equippedCostume)
         .putStringSet("owned", new HashSet<>(p.ownedCostumes))
+        .putString("stars", encodeStars(p.costumeStars))
         .putLong("normal", user.normalTotal).putLong("shadow", user.shadowTotal)
         .putInt("normalRem", user.normalRemainder).putInt("shadowRem", user.shadowRemainder)
         .putLong("savedAt", System.currentTimeMillis()).apply();
@@ -110,9 +117,30 @@ final class FieldStore {
     PetState p = new PetState(account.getLong("level", 1), account.getLong("progress", 0),
         account.getLong("food", 0), PetStage.valueOf(account.getString("stage", "EGG")),
         account.getLong("draws", 0), account.getLong("price", 50),
-        new ArrayList<>(account.getStringSet("owned", Collections.emptySet())), account.getString("equipped", null));
+        new ArrayList<>(account.getStringSet("owned", Collections.emptySet())), account.getString("equipped", null),
+        decodeStars(account.getString("stars", "")));
     return new UserState(id, nickname, p, account.getLong("normal", 0), account.getLong("shadow", 0),
         account.getInt("normalRem", 0), account.getInt("shadowRem", 0));
+  }
+
+  static String encodeStars(Map<String, Integer> stars) {
+    StringBuilder s = new StringBuilder();
+    for (Map.Entry<String, Integer> e : stars.entrySet()) {
+      if (s.length() > 0) s.append(',');
+      s.append(e.getKey()).append(':').append(e.getValue());
+    }
+    return s.toString();
+  }
+
+  static Map<String, Integer> decodeStars(String s) {
+    Map<String, Integer> out = new java.util.LinkedHashMap<>();
+    if (s == null || s.isEmpty()) return out;
+    for (String part : s.split(",")) {
+      int i = part.indexOf(':');
+      if (i <= 0) continue;
+      try { out.put(part.substring(0, i), Integer.parseInt(part.substring(i + 1))); } catch (NumberFormatException ignored) {}
+    }
+    return out;
   }
 
   private UUID pendingRequest(String action) {
@@ -235,7 +263,7 @@ final class FieldStore {
     UserState u = user;
     PetState p = u.pet;
     PetState updated = new PetState(p.level, p.progress, result.foodBalance, p.stage,
-        p.drawCount, p.nextDrawCost, p.ownedCostumes, p.equippedCostume);
+        p.drawCount, p.nextDrawCost, p.ownedCostumes, p.equippedCostume, p.costumeStars);
     user = new UserState(id, nickname, updated,
         u.normalTotal + (result.isShadowBefore ? 0 : 1), u.shadowTotal + (result.isShadowBefore ? 1 : 0),
         result.normalRemainder, result.shadowRemainder);
@@ -254,22 +282,81 @@ final class FieldStore {
 
   // ---------- 먹이·뽑기·장착 (GR, CS) ----------
 
-  void feed(Done done) {
-    UUID who = id;
+  // 먹이 탭은 대기 없이 바로 접수한다 (계약 r6.2 §11). 탭마다 새 requestId 를 만들어 순서대로 보내고,
+  // 연결이 끊겨 응답을 못 받은 요청은 같은 ID 로 다시 보낸다(서버는 한 번만 반영).
+  private final java.util.ArrayDeque<UUID> feedQueue = new java.util.ArrayDeque<>();
+  private UUID feedQueueOwner;
+  private boolean feedSending;
+
+  private void loadFeedQueue() {
+    if (id == null || id.equals(feedQueueOwner)) return;
+    feedQueueOwner = id;
+    feedQueue.clear();
+    feedSending = false;
+    String legacy = account.getString("feedRequest", null);
+    if (legacy != null) feedQueue.add(UUID.fromString(legacy));
+    for (String s : account.getString("feedQueue", "").split(",")) {
+      if (!s.isEmpty() && !s.equals(legacy)) feedQueue.add(UUID.fromString(s));
+    }
+  }
+
+  private void saveFeedQueue() {
+    StringBuilder s = new StringBuilder();
+    for (UUID u : feedQueue) { if (s.length() > 0) s.append(','); s.append(u); }
+    account.edit().putString("feedQueue", s.toString()).remove("feedRequest").apply();
+  }
+
+  /** 접수했지만 아직 서버 결과를 받지 못한 먹이 탭 수 */
+  int pendingFeeds() {
+    loadFeedQueue();
+    return feedQueue.size();
+  }
+
+  /** 탭 한 번 = 새 요청 하나 */
+  void feed(Fed done) {
+    loadFeedQueue();
+    feedQueue.add(UUID.randomUUID());
+    saveFeedQueue();
+    pumpFeeds(done);
+  }
+
+  /** 이전에 응답을 못 받은 요청이 있으면 같은 ID 로 다시 보낸다 */
+  void resumeFeeds(Fed done) {
+    if (db == null || id == null) return;
+    loadFeedQueue();
+    pumpFeeds(done);
+  }
+
+  private void pumpFeeds(Fed done) {
+    if (feedSending || feedQueue.isEmpty()) return;
+    feedSending = true;
+    UUID who = id, request = feedQueue.peek();
     db.feedPet(
         who,
-        pendingRequest("feedRequest"),
+        request,
         r -> {
           if (!who.equals(id)) return;
-          if (r.ok || r.error == null || !r.error.retryable) account.edit().remove("feedRequest").apply();
+          feedSending = false;
+          boolean retry = !r.ok && r.error != null && r.error.retryable;
+          if (!retry) feedQueue.remove(request);
+          if (!r.ok && !retry) feedQueue.clear(); // 먹이 부족 등: 뒤에 쌓인 탭도 처리할 수 없다
+          saveFeedQueue();
           if (!r.ok) {
-            done.run(message(r.error));
+            done.run(null, message(r.error));
             return;
           }
           setPet(r.data.pet);
           HungerReminder.recordFeeding(context, who.toString(), System.currentTimeMillis());
-          done.run(null);
+          done.run(r.data, null);
+          pumpFeeds(done);
         });
+  }
+
+  /** 진화 컷신은 서버가 확정한 진화 한 건당 한 번만 (재전송·재접속에서 반복하지 않음) */
+  boolean claimEvolutionCutscene(long level) {
+    if (account.getLong("evolutionShown", 0) >= level) return false;
+    account.edit().putLong("evolutionShown", level).apply();
+    return true;
   }
 
   void draw(Drawn done) {
@@ -281,11 +368,11 @@ final class FieldStore {
           if (!who.equals(id)) return;
           if (r.ok || r.error == null || !r.error.retryable) account.edit().remove("drawRequest").apply();
           if (!r.ok) {
-            done.run(null, message(r.error));
+            done.run(null, null, 0, message(r.error));
             return;
           }
           setPet(r.data.pet);
-          done.run(r.data.drawnCostume, null);
+          done.run(r.data.drawnCostume, r.data.rarity, r.data.starsAfter, null);
         });
   }
 
@@ -295,13 +382,13 @@ final class FieldStore {
     List<String> remaining = new ArrayList<>(Costumes.ALL);
     remaining.removeAll(owned);
     if (remaining.isEmpty()) {
-      done.run(null, "테스트 의상을 모두 모았어요.");
+      done.run(null, null, 0, "테스트 의상을 모두 모았어요.");
       return;
     }
     String code = remaining.get(java.util.concurrent.ThreadLocalRandom.current().nextInt(remaining.size()));
     owned.add(code);
     review.prefs.edit().putStringSet("outfits", owned).apply();
-    done.run(code, null);
+    done.run(code, Costumes.rarity(code), 0, null);
   }
 
   void equip(String code, Done done) {

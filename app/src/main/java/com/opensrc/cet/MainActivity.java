@@ -902,6 +902,21 @@ public final class MainActivity extends FieldPages
     };
   }
 
+  /** 처음이면 권한 창을, 이미 '다시 묻지 않음'으로 거절했으면 앱 설정 화면을 연다 */
+  private void askBlePermission() {
+    for (String permission : BleScan.permissions()) {
+      if (checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED
+          && flag("bleAsked", false) && !shouldShowRequestPermissionRationale(permission)) {
+        toast("설정 > 권한에서 주변 기기·위치를 허용해 주세요.");
+        startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            android.net.Uri.parse("package:" + getPackageName())));
+        return;
+      }
+    }
+    store.device.edit().putBoolean("bleAsked", true).apply();
+    requestPermissions(BleScan.permissions(), 42);
+  }
+
   private void startRealScan() {
     if (!BleScan.permitted(this)) {
       requestPermissions(BleScan.permissions(), 42);
@@ -928,27 +943,16 @@ public final class MainActivity extends FieldPages
     add(c, scanTime);
     scanBar = bar(c, 0, 10);
     gap(c, 10);
+    // 수집 시작은 항상 누를 수 있다. 권한이 없으면 이 버튼이 권한 요청을 띄우고, 허용되면 바로 실제 BLE 스캔을 시작한다.
     TextView start = button(ble.active ? "수집 중지" : "수집 시작", true, () -> {
       if (ble.active) ble.stop();
+      else if (!BleScan.permitted(this)) askBlePermission();
       else startRealScan();
       render();
     });
     add(c, start);
     if (!BleScan.permitted(this)) {
-      inactive(start);
-      copy(c, "주변 기기와 위치 권한을 허용하면 수집할 수 있어요.");
-      add(c, button("수집 권한 설정", false, () -> {
-        for (String permission : BleScan.permissions()) {
-          if (checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED
-              && flag("bleAsked", false) && !shouldShowRequestPermissionRationale(permission)) {
-            startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                android.net.Uri.parse("package:" + getPackageName())));
-            return;
-          }
-        }
-        store.device.edit().putBoolean("bleAsked", true).apply();
-        startRealScan();
-      }));
+      copy(c, "주변 기기와 위치 권한을 허용하면 수집할 수 있어요. 수집 시작을 누르면 권한을 요청해요.");
     }
     if (!ble.active && BleScan.permitted(this) && !ble.bluetoothOn()) {
       gap(c, 8);
