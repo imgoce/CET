@@ -1,6 +1,6 @@
 # 캠퍼스 환경 펫 핵심 API 및 데이터 형식
 
-2팀 · Android Java · 구현 계약 v1.5.1-r3 · 2026-12-06
+2팀 · Android Java · 구현 계약 v1.5.1-r4 · 2026-12-10
 
 ## 01  팀원별 연결 지점
 
@@ -187,9 +187,9 @@
 
 ## 09  현장 피드백 작성과 제출
 
-**시간대 조회.** `getFeedbackSlots({userId:Id,sensorNo:Int})`는 서버 기준 당일 KST의 `{collectionDate:Date,slots:FeedbackSlot[]}`를 반환한다. `Date`는 YYYY-MM-DD, `slotStartHour`는 9·12·15·18이다. 각 구간은 시작 포함·끝 제외다. 15:00은 15~18시에 속하고 21:00은 네 구간 밖이다. 서버가 본인의 운영 개인 수집 중 `credited=true`인 고유 `collectionId`를 실제 수신 시각(`collectedAt`)으로 분류한다. 테스트·비기여·재전송 중복은 제외한다. 기록이 1건 이상인 시간대만 반환한다.
+**시간대 조회.** `getFeedbackSlots({userId:Id,sensorNo:Int})`는 서버 기준 당일 KST의 `{collectionDate:Date,slots:FeedbackSlot[]}`를 반환한다. `Date`는 YYYY-MM-DD, `slotStartHour`는 0·3·6·9·12·15·18·21이다. 전 시간대를 3시간씩 나누며 시작은 포함하고 끝은 제외한다. 21:00은 당일 21~24시, 00:00은 새 수집일의 00~03시다. 시작 시각 0은 유효한 선택값이며, 미선택 상태는 별도로 둔다. 서버가 본인의 운영 개인 수집 중 `credited=true`인 고유 `collectionId`를 실제 수신 시각(`collectedAt`)으로 분류한다. 테스트·비기여·재전송 중복은 제외한다. 기록이 1건 이상인 시간대만 반환한다.
 
-`FeedbackSlot{slotStartHour:Int,evidenceCount:Int,alreadySubmitted:Bool,canSubmit:Bool,previewFood:Int}`. 작성자는 **센서 → 시간대**를 직접 선택한다. 제출 전 24건이면 ‘근거 24/30건 · 6건 더 수집하면 작성 가능’, 35건이고 일일 한도가 충분하면 ‘근거 35건 · 이번 제출 보상 12개’다. 이미 글을 쓴 시간대는 `alreadySubmitted=true`와 제출 당시 확정 근거 건수를 반환한다. 제출 불가 시 `previewFood=0`이다. 일일 먹이를 소진해도 30건 이상이고 해당 묶음에 첫 글이면 `canSubmit=true, previewFood=0`이다.
+`FeedbackSlot{slotStartHour:Int,evidenceCount:Int,alreadySubmitted:Bool,canSubmit:Bool,previewFood:Int,previewFoodWithPhoto:Int}`. 작성자는 **센서 → 시간대**를 직접 선택한다. 두 예상값은 각각 사진 없이 제출할 때와 1장을 첨부할 때의 지급량으로, 조회 시점의 일일 잔여 한도를 적용한다. 한도가 충분하고 근거가 1건이면 “현재 근거 1건 · 지금 제출하면 먹이 3개 · 더 수집하면 보상이 늘어나요”라고 표시한다. 사진을 선택하면 5개, 빼면 3개로 갱신한다. 추가 수집으로 실제 지급량이 늘 수 있을 때만 증가 안내를 표시한다. 이미 글을 쓴 시간대는 `alreadySubmitted=true`와 제출 당시 확정 근거 건수를 반환한다. 제출 불가 시 두 예상값은 0이다. 일일 먹이를 모두 받았어도 근거 1건 이상이고 해당 묶음에 첫 글이면 `canSubmit=true`이며 두 예상값은 0이다.
 
 **`submitFeedback(input) → FeedbackResult`** · ① 입력 → ③ 팀 DB의 서버 측 저장 경로(예: Supabase RPC). 서버는 ⑤의 근거 판정·보상 규칙을 적용한다. 게시판에서 직접 작성하거나 현장 의뢰에서 진입해도 같은 처리다. 근거: FB-1~4, RW-4·5·7, NF-6·10.
 
@@ -200,12 +200,15 @@
 | `feltTemp`, `feltHumidity` | Enum 각각 | 온도 `COLD / OK / HOT`, 습도 `DRY / OK / HUMID`. 센서가 습도를 지원하지 않아도 학생의 체감은 입력할 수 있다. |
 | `issues` | Enum[] | 1개 이상 중복 없이 `NONE / NO_SHADE / STRONG_WIND / ODOR / NO_SEAT / OTHER`. ‘개선 필요 없음’인 NONE은 단독 선택. |
 | `memo` | String? | 선택. 최대 100자(코드포인트). 공백만 있으면 null. |
+| `photoKey` | String? | 선택한 현장 사진 한 장의 저장 키. 미첨부는 생략 또는 null. 서버는 해당 사용자·피드백 UUID에 업로드된 이미지인지 확인한다. |
+
+**사진 첨부.** 작성 화면에서 직접 촬영하거나 현장에서 찍어 둔 사진 한 장을 고른다. 제출 전 미리보기·교체·제거가 가능하다. ③의 사진 업로드 경로는 `(userId,feedbackId,이미지) → photoKey`를 제공하며 사진은 팀 저장소에 둔다. 사진을 선택한 경우 업로드 완료 후 그 키로 제출한다. 실패하면 입력을 유지하고 재시도 또는 사진 제거 후 제출을 선택한다. 게시 성공 시에만 사진과 보상을 글에 연결한다. 같은 제출을 재시도할 때 원래 키를 재사용하고, 게시가 확정된 사진은 덮어쓰지 않는다. 게시되지 않은 임시 사진은 정리한다.
 
 ```json
 {"feedbackId":"10000000-0000-4000-8000-000000000005",
  "userId":"10000000-0000-4000-8000-000000000001",
  "sensorNo":1,"collectionDate":"2026-12-06","slotStartHour":12,
- "feltTemp":"HOT","feltHumidity":"OK","issues":["NO_SHADE"],"memo":"오후에 그늘에서 쉴 곳이 부족했어요."}
+ "feltTemp":"HOT","feltHumidity":"OK","issues":["NO_SHADE"],"memo":"오후에 그늘에서 쉴 곳이 부족했어요.","photoKey":null}
 ```
 
 ```json
@@ -218,12 +221,12 @@
 
 **제출 판정과 저장.** 동일 UUID·동일 입력으로 이미 성공했으면 자정이 지났어도 최초 결과를 재생한다. 다른 입력으로 재사용하면 `ID_CONFLICT`다. 신규 요청에 대해서는 다음을 팀 서버에서 한 트랜잭션으로 처리한다.
 
-1. DB 접수 시각의 KST 날짜가 수집일과 같아야 한다. 해당 사용자·센서·수집일·시간대에 글이 있는지 검사하고, 서버에 승인된 본인 기록을 다시 조회한다. 해당 묶음의 근거가 30건 이상이어야 한다. 작성 당시의 GPS 위치와 수집 후 경과 시간은 제출 자격에 쓰지 않는다.
+1. DB 접수 시각의 KST 날짜가 수집일과 같아야 한다. 해당 사용자·센서·수집일·시간대에 글이 있는지 검사하고, 서버에 승인된 본인 기록을 다시 조회한다. 해당 묶음의 근거가 1건 이상이어야 한다. 작성 당시의 GPS 위치와 수집 후 경과 시간은 제출 자격에 쓰지 않는다.
 2. 글과 확정된 근거 UUID 전체를 연결한다. 실제 수신 시각은 연결된 각 수집 기록에 보존한다. 선택한 수집일·시간대와 서버 제출 시각을 따로 저장한다. 이후 수집은 수집 실적·수집 보상에만 반영한다. 같은 사용자의 같은 묶음은 다른 기기에서도 글 1건이다. 다른 센서나 시간대에는 당일 추가 제출이 가능하다.
-3. 기본 보상은 근거 30~59건 12개, 60~89건 15개, 90건 이상 18개다. 사용자별 하루 피드백 먹이 한도는 60개다. 실제 지급은 `min(기본 보상, 60 − 당일 이미 지급한 피드백 먹이)`다. ‘개선 필요 없음’에도 같은 규칙을 쓴다. 지급 0개여도 글과 응답 1건은 저장한다. 동시 요청에도 일일 피드백 먹이 합계는 60 이하이며, 수집 먹이는 이 합계에 포함하지 않는다.
+3. 유효 근거 N건의 기본 보상은 1~29건에서 `3 + floor(3 × N / 10)`개(소수점 이하 버림), 30~59건 12개, 60~89건 15개, 90건 이상 18개다. 사용자별 하루 피드백 먹이 한도는 60개다. 사진 한 장이 글에 연결되면 2개를 더한다. 실제 지급은 `min(기본 보상 + 사진 보너스, 60 − 당일 이미 지급한 피드백 먹이)`다. 사진은 유효 수집 근거 건수와 의견 수를 늘리지 않는다. ‘개선 필요 없음’에도 같은 규칙을 쓴다. 지급 0개여도 글과 응답 1건은 저장한다. 동시 요청에도 일일 피드백 먹이 합계는 60 이하이며, 수집 먹이는 이 합계에 포함하지 않는다.
 4. ③은 같은 센서·시간대의 신규 제출을 직렬화한다. 글을 쓰기 직전과 쓴 직후에 같은 KST 접수일을 기준으로 §12의 공통 SQL 집계에서 `responseN`을 읽어 `responseBefore`와 `responseAfter`로 저장한다. 글·근거·먹이·잔액·두 수치는 같은 트랜잭션에서 확정한다. 성공한 새 글은 지급량이 0이어도 응답을 1 늘린다. 재전송은 처음 저장한 두 수치를 반환한다.
 
-**실패와 표시.** 수집일이 지났으면 `FEEDBACK_EXPIRED`, 본인의 유효 근거가 30건 미만이면 `NOT_ELIGIBLE`, 같은 묶음에 새 UUID로 다시 제출하면 `FEEDBACK_EXISTS`다. 잘못된 센서·시간대·응답 형식은 `INVALID_INPUT`이다. 제출에 성공하면 ①은 서버의 실제 지급량과 응답 수 변화를 표시한다. 예시의 제출 시각은 KST 18:00, 제출 전 잔액은 8개다. v1.2 코드의 `FEEDBACK_EXPIRED` 조건은 KST 수집일 경계로 교체하고, 기존 `DAILY_LIMIT`의 하루 3건 거절 분기는 제거한다. 현 계약의 하루 60개 한도는 지급량에만 적용한다.
+**실패와 표시.** 수집일이 지났으면 `FEEDBACK_EXPIRED`, 본인의 유효 근거가 0건이면 `NOT_ELIGIBLE`, 같은 묶음에 새 UUID로 다시 제출하면 `FEEDBACK_EXISTS`다. 잘못된 센서·시간대·응답 형식 또는 해당 글에 연결할 수 없는 사진 키는 `INVALID_INPUT`이다. 제출에 성공하면 ①은 서버의 실제 지급량과 응답 수 변화를 표시한다. 예시의 제출 시각은 KST 18:00, 제출 전 잔액은 8개다. v1.2 코드의 `FEEDBACK_EXPIRED` 조건은 KST 수집일 경계로 교체하고, 기존 `DAILY_LIMIT`의 하루 3건 거절 분기는 제거한다. 현 계약의 하루 60개 한도는 지급량에만 적용한다.
 
 ## 10  환경값 조회와 우왕이 표현
 
@@ -282,25 +285,25 @@
 | DB `getAnalysisInputs` | 입력 `{asOfDate:Date}`(KST 조회일, YYYY-MM-DD). 결과 `{samples:Sample[],feedbacks:FeedbackRow[],responseCounts:SlotResponseCount[]}`. 세 배열은 조회일과 직전 13일의 같은 DB 스냅샷에서 읽는다. |
 | `Sample` | `{sensorNo:Int,measuredAt:Time,temperatureC:Num?,humidityRh:Num?}`. 센서·측정 시각별 고유 환경 표본. |
 | `FeedbackRow` | `{feedbackId:Id,sensorNo:Int,collectionDate:Date,slotStartHour:Int,feltTemp:Enum,feltHumidity:Enum,issues:Enum[]}`. 승인 글마다 한 행이다. 근거 수집과 조인해도 같은 의견을 여러 번 세지 않는다. 본문 메모나 사용자 식별값은 집계에 필요하지 않다. |
-| `SlotResponseCount` | `{sensorNo:Int,slotStartHour:Int,responseN:Int,needsFeedback:Bool}`. 등록 센서 34곳 × 시간대 4개의 모든 조합을 한 행씩 반환한다. 글이 없는 조합은 `responseN=0, needsFeedback=true`다. |
+| `SlotResponseCount` | `{sensorNo:Int,slotStartHour:Int,responseN:Int,needsFeedback:Bool}`. 등록 센서 34곳 × 시간대 8개(총 272행)의 모든 조합을 한 행씩 반환한다. 글이 없는 조합은 `responseN=0, needsFeedback=true`다. |
 | 분석 `aggregateSites` | ⑤의 Java 함수에 같은 `asOfDate`와 `samples, feedbacks, responseCounts`를 전달한다. 센서·시간대별 SQL의 `responseN`을 `SiteSlot.responseN`과 불편 비율의 분모로 그대로 사용한다. 온습도 중앙값·표본 수, 불편 수·발생 일수·비율·상위 항목 및 후보 상태는 이 함수에서 계산한다. 결과 `SiteSlot[]`는 센서 번호·구간 순이다. |
 
 **공통 SQL 집계.** ③은 `asOfDate`를 받는 내부 SQL 조회 한 곳에서 센서·시간대별 `responseN`과 `needsFeedback = (responseN < 10)`을 계산한다. 기간은 KST 수집일 `asOfDate−13일`부터 `asOfDate`까지 양끝을 포함한다. 운영에 승인·저장된 고유 `feedbackId` 하나가 응답 1건이다. 게시판 직접 작성·의뢰 경유·먹이 0개인 글도 포함한다. 근거 UUID를 여러 개 연결한 글도 한 번 센다. 제출 전후 수치, 분석 입력, 의뢰 목록, 자동 안내 재확인은 같은 조회를 사용한다.
 
-**`SiteSlot`** = `{sensorNo:Int,slotStartHour:Int,tempMedian:Num?,humidityMedian:Num?,tempN:Int,humidityN:Int,responseN:Int,uncomfortableN:Int,discomfortRate:Num?,distinctDiscomfortDays:Int,status:Enum,topIssues:IssueCount[]}`. `IssueCount{issue:Enum,count:Int}`. 등록된 34곳 × 4구간을 포함해 0건과 조회 실패를 구분한다.
+**`SiteSlot`** = `{sensorNo:Int,slotStartHour:Int,tempMedian:Num?,humidityMedian:Num?,tempN:Int,humidityN:Int,responseN:Int,uncomfortableN:Int,discomfortRate:Num?,distinctDiscomfortDays:Int,status:Enum,topIssues:IssueCount[]}`. `IssueCount{issue:Enum,count:Int}`. 등록된 34곳 × 8구간을 포함해 0건과 조회 실패를 구분한다.
 
-- KST 09~12, 12~15, 15~18, 18~21시. 앞 경계 포함, 뒤 경계 제외. 환경 표본은 `measuredAt`, 의견은 근거의 실제 `collectedAt`에서 확정한 수집일·시간대에 한 번 집계한다. 제출 시각은 게시글 정렬에 쓴다. 시간대 밖 환경 기록은 보관하되 이 집계에서 제외한다.
+- KST 00~03, 03~06, 06~09, 09~12, 12~15, 15~18, 18~21, 21~24시. 앞 경계 포함, 뒤 경계 제외. 환경 표본은 `measuredAt`, 의견은 근거의 실제 `collectedAt`에서 확정한 수집일·시간대에 한 번 집계한다. 제출 시각은 게시글 정렬에 쓴다.
 - 온습도는 각각 null과 오류값을 제외한 중앙값·표본 수를 계산한다. 짝수 개는 가운데 둘의 평균이다. 31·32 온습도는 통계에서 제외한다. 표본 0개면 해당 중앙값 null.
 - 체감 온도 또는 체감 습도가 OK 외이거나 NONE 외 불편을 하나라도 선택한 응답은 불편 1건이다. 비율은 `uncomfortableN / responseN`(0~1), 화면만 %로 표시한다. 응답 0건이면 null이다.
 - `needsFeedback=true`(응답 <10) → `INSUFFICIENT`. 그 외에는 불편 비율 ≥0.5이며 불편이 발생한 KST 날짜 ≥3일 → `CANDIDATE`. 나머지는 `NORMAL`. 상위 불편 항목은 NONE을 빼고 빈도 순 최대 3개, 같은 횟수면 §09의 선택지 순서(그늘 없음 → 바람 강함 → 냄새 → 앉을 곳 없음 → 기타)로 먼저 정렬한 뒤 최대 3개를 표시한다.
 
-**환경 개선 게시판.** `getFeedbackBoard({sensorNo:Int,slotStartHour:Int,collectionDate:Date?}) → {asOfDate:Date,siteName:String,summary:SiteSlot,days:BoardDay[]}`. `BoardDay{collectionDate:Date,posts:BoardPost[]}`, `BoardPost{feedbackId:Id,submittedAt:Time,evidenceCount:Int,feltTemp:Enum,feltHumidity:Enum,issues:Enum[],memo:String?}`. 지점명은 §10과 같은 표시명을 사용한다. 다른 학생의 유효 의견도 반환한다. 센서·시간대 아래 수집일별로 글을 묶고 각 묶음 안은 `submittedAt` 내림차순이다. 일자 필터(또는 null)는 글 목록에만 적용한다. `summary`는 동일 지점·시간대의 최근 KST 14일 전체다. 각 글에 내용·제출 시각·확정 근거 건수를 표시한다. 예를 들어 ‘센서 1 · 12월 6일 · 12~15시’에서 근거 35건인 18:00 글은 17:30 글 위에 놓인다.
+**환경 개선 게시판.** `getFeedbackBoard({sensorNo:Int,slotStartHour:Int,collectionDate:Date?}) → {asOfDate:Date,siteName:String,summary:SiteSlot,days:BoardDay[]}`. `BoardDay{collectionDate:Date,posts:BoardPost[]}`, `BoardPost{feedbackId:Id,submittedAt:Time,evidenceCount:Int,feltTemp:Enum,feltHumidity:Enum,issues:Enum[],memo:String?,photoUrl:String?}`. 지점명은 §10과 같은 표시명을 사용한다. 다른 학생의 유효 의견도 반환한다. 센서·시간대 아래 수집일별로 글을 묶고 각 묶음 안은 `submittedAt` 내림차순이다. 일자 필터(또는 null)는 글 목록에만 적용한다. `summary`는 동일 지점·시간대의 최근 KST 14일 전체다. 각 글에 내용·제출 시각·확정 근거 건수를 표시한다. 사진이 있는 글은 “근거 1건 · 사진 1장”처럼 표시하고 다른 학생도 사진을 열어 볼 수 있다. 서버는 게시된 사진의 열람 URL을 반환하고, 기존 글과 새 미첨부 글은 photoUrl=null로 반환한다. 예를 들어 ‘센서 1 · 12월 6일 · 12~15시’에서 근거 35건인 18:00 글은 17:30 글 위에 놓인다.
 
 **게시판 응답을 만드는 위치.** ③의 Android `TeamDb` 어댑터가 한 번의 서버 조회로 `days`와 해당 조회의 `asOfDate` 및 §12 분석 입력을 같은 DB 스냅샷에서 받는다. 어댑터가 ⑤의 Java `aggregateSites`를 호출해 요청한 센서·시간대의 `SiteSlot`을 골라 `summary`에 넣고 ①에 반환한다. 게시판 날짜 필터는 분석 입력에 적용하지 않는다. ①은 완성된 `summary`를 표시하고, 환경 개선 결과 화면도 같은 Java 함수를 사용한다.
 
 점검 판정에는 의뢰 경유·직접 제출·의뢰 종료 뒤의 유효 의견이 똑같이 들어간다. 수집 표본 수가 많아도 한 의견은 응답 한 건이다. `CANDIDATE`일 때 게시판의 **센서·시간대 제목 옆**에 ‘점검 후보’, 그 아래에 ‘최근 14일 유효 의견 12건 중 불편 6건(50%) · 불편이 접수된 날 3일’을 실제 집계값으로 표시한다. 선정 결과 안내는 게시판 상태 표시로 끝난다. 일반·자료 부족은 기존 상태대로 표시한다.
 
-**우왕이의 현장 의뢰.** `getFieldQuests({}) → {asOfDate:Date,quests:Quest[]}`, `Quest{sensorNo:Int,slotStartHour:Int,responseN:Int}`. ③의 어댑터는 공통 SQL 집계 행을 읽고, ⑤의 의뢰 선택 로직이 `needsFeedback=true`인 행을 `Quest`로 반환한다. `Quest.responseN`은 같은 행의 값이다. 0~9건일 때 의뢰가 열리고, 10건에 도달하면 종료된다. ①은 의뢰가 있는 센서를 지도에 표시한다. 현재 KST 시간대의 의뢰 중 폰 GPS에서 설치 좌표까지 50m 이하인 가장 가까운 한 곳만 자동 안내한다. 같은 거리면 작은 센서 번호를 우선한다. 시간대 밖·GPS 없음·대상 없음이면 자동 안내를 생략한다.
+**우왕이의 현장 의뢰.** `getFieldQuests({}) → {asOfDate:Date,quests:Quest[]}`, `Quest{sensorNo:Int,slotStartHour:Int,responseN:Int}`. ③의 어댑터는 공통 SQL 집계 행을 읽고, ⑤의 의뢰 선택 로직이 `needsFeedback=true`인 행을 `Quest`로 반환한다. `Quest.responseN`은 같은 행의 값이다. 0~9건일 때 의뢰가 열리고, 10건에 도달하면 종료된다. ①은 의뢰가 있는 센서를 지도에 표시한다. 현재 KST 시간대의 의뢰 중 폰 GPS에서 설치 좌표까지 50m 이하인 가장 가까운 한 곳만 자동 안내한다. 같은 거리면 작은 센서 번호를 우선한다. GPS 없음·대상 없음이면 자동 안내를 생략한다.
 
 자동 안내 전 `claimQuestPrompt({userId:Id,collectionDate:Date,sensorNo:Int,slotStartHour:Int}) → {show:Bool,responseN:Int}`를 호출한다. ③은 같은 센서·시간대의 제출과 안내 요청을 차례로 처리한다. 당일·현재 시간대와 안내 키를 검사하는 트랜잭션 안에서 공통 SQL 집계의 최신 `responseN`과 `needsFeedback`을 읽고, 의뢰가 유효한 경우에만 사용자·날짜·지점·시간대 키를 최초 확보한다. 사용 기기에 관계없이 유효한 의뢰의 같은 키를 최초로 확보한 요청만 `show=true`다. 같은 사용자가 폰 B에서 처음 요청하면 B가 true이고, 이후 폰 A에서 같은 키로 요청하면 A는 false다. 동시 요청도 한 건만 true이며, 종료된 의뢰는 첫 요청이어도 false다. 안내 문구에는 실제 `responseN`을 넣는다. 예를 들어 점심시간 응답이 2건이면 “이곳은 점심시간 이용 후기가 2건뿐이야. 잠깐 쉬기에 어땠어?”라고 표시한다. 의뢰를 눌러 피드백 화면을 열면 센서와 3시간대를 직접 고른다. 50m는 자동 안내에만 적용하고, 제출과 보상은 §09를 따른다.
 
@@ -321,8 +324,9 @@
 | 같은 센서의 direct·mobile 측정 시각 동일 / 불편 4종 각각 2건 | 지도에는 mobile 행, 집계에는 정해진 선택지 순으로 처음 3종을 표시한다. |
 | 같은 collectionId를 DB 타임아웃 후 재전송 | 데이터·첫 수집·누적 지급은 각각 한 번, 식별자·공용 id 유지. |
 | 일반 잔여 4, 오늘 해당 센서 첫 기여 | 첫 수집 2 + 누적 1 = 3개. 일반 잔여 0. 음영 잔여는 유지. |
-| 12~15시 근거 29/30/59/60/89/90건. 같은 날 18시 다른 곳에서 제출 | 29건 거절. 일일 한도가 충분하면 각각 30·59건은 12개, 60·89건은 15개, 90건은 18개다. 다음 날 신규 제출은 거절한다. |
+| 12~15시 근거 0/1/10/20/29/30/59/60/89/90건. 같은 날 18시 다른 곳에서 제출 | 0건은 사진이 있어도 거절한다. 한도가 충분하고 사진이 없으면 1/10/20/29건은 3/6/9/11개, 30·59건은 12개, 60·89건은 15개, 90건은 18개다. 다음 날 신규 제출은 거절한다. |
 | 같은 사용자의 같은 묶음을 두 폰에서 제출하거나 이미 성공한 UUID를 자정 뒤 재전송 | 게시글·응답·지급은 한 번이다. 같은 UUID는 최초 결과, 다른 UUID의 같은 묶음은 거절한다. 35건으로 확정한 뒤 더 수집해도 글은 35건이다. |
+| 21~24시 근거 1건 + 사진 1장 / 일일 잔여 1개인 별도 사례 | 당일 한도가 충분하면 먹이 5개. 같은 요청을 재전송해도 글·사진 각 1개, 지급 1회다. 다른 닉네임에서 “근거 1건 · 사진 1장”과 사진을 본다. 잔여 1개면 1개만 지급한다. |
 | 오늘 피드백 먹이 54개이고 새 묶음 35건 / 이어서 다른 묶음 30건 | 첫 글은 6개, 다음 글은 0개다. 두 글 모두 게시·집계된다. 5개 센서가 각각 30건이면 같은 날 모두 제출할 수 있다. |
 | 의뢰 응답 9→10, 불편 4건 / 의뢰 종료 뒤 게시판에서 불편 2건 추가 | 10건에 의뢰 종료·일반. 총 12건 중 불편 6건이 서로 다른 3일 이상이면 게시판 제목 옆에 점검 후보를 표시한다. 의뢰 안내 50m는 포함, 50m 초과는 제외하며 같은 안내 키는 한 번이다. |
 | 한 지점·시간대 응답 9건에서 서로 다른 학생의 유효 글 두 건이 동시 제출됨 | 먼저 확정된 글은 9→10, 다음 글은 10→11이다. 첫 글 재전송은 9→10을 다시 반환한다. 이후 추가 변동 없이 조회하면 날짜 필터를 걸어도 게시판 요약은 11건, 의뢰 목록에서는 제외, 새 안내 요청은 `show=false, responseN=11`이다. |
@@ -331,7 +335,7 @@
 | 10건 중 불편 5건, 서로 다른 3일 / 9건 중 불편 9건 | 첫 경우 CANDIDATE, 둘째 INSUFFICIENT. 센서 습도 결측은 응답 분모에 영향을 주지 않는다. |
 | 모의 BLE 입력을 테스트 모드로 실행 | 운영 업로드·운영 측정·먹이·랭킹 변경 모두 0. 테스트 전용 공간에서 흐름을 검증한다. |
 
-**첫 공동 시연.** 신규 닉네임으로 한 일반 센서에서 같은 KST 3시간대에 30개 구간을 인정받는다(시연 중 지역 변동 없음). 수집 먹이 8개(첫 2개 + 5회 보상 6개), 피드백 1건 제출 후 20개다. 같은 수집·피드백을 재전송해도 20개다. 다른 폰에서 같은 닉네임으로 접속해 잔액과 게시글 1건을 확인한다. 두 폰의 deviceId는 서로 다르다.
+**첫 공동 시연.** 신규 닉네임으로 한 일반 센서에서 같은 KST 3시간대에 30개 구간을 인정받는다(시연 중 지역 변동 없음). 수집 먹이 8개(첫 2개 + 5회 보상 6개), 사진 없이 피드백 1건 제출 후 20개다. 같은 수집·피드백을 재전송해도 20개다. 다른 폰에서 같은 닉네임으로 접속해 잔액과 게시글 1건을 확인한다. 두 폰의 deviceId는 서로 다르다.
 
 ## 14  모듈 간 저장 키와 결과 코드
 
@@ -343,12 +347,12 @@
 | 환경 측정 / 센서별 건수 | `(sensorNo, measuredAt)` 고유. 유효 측정 신규 삽입과 지점별 누적 수 증가가 함께 확정된다. |
 | 개인 수집 기록 | `collectionId` 고유. 사용자·구간·측정·후보·승인·반영 직전 지역·공용 경로·공용 id·저장 시각을 보존한다. 한 구간에 비후보 기록도 여러 건 있을 수 있다. |
 | 인정된 기여 / 일일 최초 | `(userId,windowId)`, `(userId,sensorNo,measuredAt)` 각각 기여 최대 1회. `(userId,sensorNo,KST 수집일)`은 첫 보상 최대 1회. 폰이 다르면 §07의 겹침 검사도 함께 적용한다. |
-| 피드백 / 근거 | `feedbackId` 고유, `(userId,collectionDate,sensorNo,slotStartHour)` 고유. 의견과 함께 제출 시각, 확정 근거 수, 연결 `(feedbackId,collectionId)` 전체를 저장한다. 참여 기록의 실제 수신 시각을 보존한다. |
+| 피드백 / 근거 | `feedbackId` 고유, `(userId,collectionDate,sensorNo,slotStartHour)` 고유. 의견과 함께 제출 시각, 확정 근거 수, 연결 `(feedbackId,collectionId)` 전체와 선택한 사진 키(최대 1개)를 저장한다. 참여 기록의 실제 수신 시각을 보존한다. |
 | 일일 피드백 먹이 / 현장 의뢰 안내 | `(userId,KST 제출일)`의 피드백 지급 합계 0~60. 글 수는 제한하지 않는다. 의뢰 자동 안내는 `(userId,KST 안내일,sensorNo,slotStartHour)`별 한 번이다. |
 | 지급 이력 | `(참여 UUID,reason)` 고유. `userId,reason,food,grantedAt`과 관련 참여 UUID를 저장한다. |
 | 성장·장식 변경 / 재전송 | `(userId,requestId)`별 입력 지문·처리 결과 고정. `(userId,costume)` 고유. 착용은 사용자당 최대 1종. |
 
-**`Grant`** = `{reason:Enum,food:Int}`. `FIRST_SENSOR_DAY` 2개, `NORMAL_FIVE` 1개, `SHADOW_FIVE` 2개, `FEEDBACK`은 §09의 근거 건수·일일 잔여 한도에 따른 실제 지급량. 한 수집의 배열에는 첫 보상과 해당 지역 5회 보상이 함께 들어갈 수 있다. 실제 지급이 없으면 빈 배열이다. 화면은 새로 받은 보상 합계와 사유를 2초간 표시한다.
+**`Grant`** = `{reason:Enum,food:Int}`. `FIRST_SENSOR_DAY` 2개, `NORMAL_FIVE` 1개, `SHADOW_FIVE` 2개, `FEEDBACK`은 §09의 근거 건수·사진 보너스·일일 잔여 한도에 따른 실제 지급량. 한 수집의 배열에는 첫 보상과 해당 지역 5회 보상이 함께 들어갈 수 있다. 실제 지급이 없으면 빈 배열이다. 화면은 새로 받은 보상 합계와 사유를 2초간 표시한다.
 
 **`FeedbackResult`** = `{feedbackId:Id,sensorNo:Int,collectionDate:Date,slotStartHour:Int,submittedAt:Time,evidenceCount:Int,todayCount:Int,awardedFood:Int,dailyFeedbackFoodGranted:Int,responseBefore:Int,responseAfter:Int,grants:Grant[],foodBalance:Long,replayed:Bool}`. `todayCount`는 원래 제출일의 성공 글 수, `awardedFood`는 이번 실제 지급량, `dailyFeedbackFoodGranted`는 반영 직후 당일 피드백 먹이 누계다. 지급 0개는 `grants=[]`이고 응답은 한 건 늘어난다. 집계의 분모가 0이면 비율은 null이다.
 
