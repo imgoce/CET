@@ -3,6 +3,7 @@
     android:id="@+id/home_navigation"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
+    android:background="@color/cbnu_chrome"
     android:orientation="horizontal"
     android:paddingHorizontal="12dp"
     android:paddingVertical="4dp" />

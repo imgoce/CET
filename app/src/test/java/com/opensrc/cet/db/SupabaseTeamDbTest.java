@@ -290,30 +290,34 @@ public class SupabaseTeamDbTest {
     }
 
     @Test
-    public void feedbackFeed_전체와_자정_시간대를_구분하고_페이지를_이어서_요청한다() throws Exception {
-        http.response = new HttpTransport.Response(200, "{\"hasMore\":true,\"posts\":[{"
+    public void feedbackFeed_필터와_다음_페이지를_요청하고_수집일별_전체_건수를_읽는다() throws Exception {
+        http.response = new HttpTransport.Response(200, "{\"hasMore\":true,"
+                + "\"dayCounts\":{\"2026-12-11\":37},\"posts\":[{"
                 + "\"sensorNo\":7,\"siteName\":\"sensor 07\",\"collectionDate\":\"2026-12-11\","
                 + "\"slotStartHour\":0,\"submittedAt\":\"2026-12-10T16:00:00Z\","
                 + "\"feedbackId\":\"10000000-0000-4000-8000-000000000005\","
                 + "\"evidenceCount\":1,\"feltTemp\":\"OK\",\"feltHumidity\":\"HUMID\","
                 + "\"issues\":[\"NO_SEAT\"],\"memo\":\"쉼터가 부족해요\",\"photoKey\":\"example/photo.jpg\"}]}");
         TeamDbResult<com.opensrc.cet.data.FeedbackFeed> first =
-                await(cb -> db(false).getFeedbackFeed(null, null, false, null, cb));
+                await(cb -> db(false).getFeedbackFeed(null, null, null, false, null, cb));
         JSONObject initial = new JSONObject(http.body);
         assertTrue(initial.isNull("p_sensor_no"));
         assertTrue(initial.isNull("p_slot_start_hour"));
+        assertTrue(initial.isNull("p_issue"));
         assertTrue(initial.isNull("p_after_id"));
-        assertTrue(http.url.endsWith("/rest/v1/rpc/get_feedback_feed"));
+        assertTrue(http.url.endsWith("/rest/v1/rpc/get_feedback_feed_v2"));
         assertTrue(first.ok);
         assertTrue(first.data.hasMore);
+        assertEquals(Long.valueOf(37), first.data.dayCounts.get(LocalDate.of(2026, 12, 11)));
         com.opensrc.cet.data.FeedbackFeed.Entry last = first.data.posts.get(0);
         assertTrue(last.post.photoUrl.endsWith("/example/photo.jpg"));
 
         await((TeamDb.Callback<com.opensrc.cet.data.FeedbackFeed> cb) ->
-                db(false).getFeedbackFeed(7, 0, true, last, cb));
+                db(false).getFeedbackFeed(7, 0, Issue.NO_SEAT, true, last, cb));
         JSONObject next = new JSONObject(http.body);
         assertEquals(7, next.getInt("p_sensor_no"));
         assertEquals(0, next.getInt("p_slot_start_hour"));
+        assertEquals("NO_SEAT", next.getString("p_issue"));
         assertTrue(next.getBoolean("p_ascending"));
         assertEquals("2026-12-11", next.getString("p_after_date"));
         assertEquals(0, next.getInt("p_after_hour"));

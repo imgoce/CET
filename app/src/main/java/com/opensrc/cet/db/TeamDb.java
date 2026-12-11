@@ -13,6 +13,7 @@ import com.opensrc.cet.data.FeedbackSlots;
 import com.opensrc.cet.data.FeedbackBoard;
 import com.opensrc.cet.data.FeedbackFeed;
 import com.opensrc.cet.data.FieldQuests;
+import com.opensrc.cet.data.Issue;
 import com.opensrc.cet.data.QuestPrompt;
 import com.opensrc.cet.data.Ranking;
 import com.opensrc.cet.data.ShadowSites;
@@ -95,7 +96,7 @@ public interface TeamDb {
     void getFeedbackBoard(int sensorNo, int slotStartHour, LocalDate collectionDate,
                           Callback<FeedbackBoard> callback);
 
-    void getFeedbackFeed(Integer sensorNo, Integer slotStartHour, boolean ascending,
+    void getFeedbackFeed(Integer sensorNo, Integer slotStartHour, Issue issue, boolean ascending,
                          FeedbackFeed.Entry after, Callback<FeedbackFeed> callback);
 
     /** 현장 의뢰 목록 (§12). 오늘(KST) 응답 0~9건인 센서·시간대. 실패: DB_UNAVAILABLE */

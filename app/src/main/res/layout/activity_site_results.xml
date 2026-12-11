@@ -6,7 +6,7 @@
     android:id="@+id/results_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/cbnu_paper"
+    android:background="@color/cbnu_screen"
     android:orientation="vertical"
     tools:context=".results.SiteResultsActivity">
 
@@ -14,6 +14,7 @@
         android:id="@+id/results_toolbar"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:background="@color/cbnu_chrome"
         android:gravity="center_vertical"
         android:paddingHorizontal="12dp"
         android:paddingVertical="4dp">

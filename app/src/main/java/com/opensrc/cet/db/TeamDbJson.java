@@ -43,7 +43,9 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -316,14 +318,17 @@ final class TeamDbJson {
 
     static FeedbackFeed feedbackFeed(JSONObject o, String photoBaseUrl) throws JSONException {
         JSONArray rows = o.getJSONArray("posts");
+        JSONObject counts = o.getJSONObject("dayCounts");
         List<FeedbackFeed.Entry> posts = new ArrayList<>();
+        Map<LocalDate, Long> dayCounts = new HashMap<>();
         for (int i = 0; i < rows.length(); i++) {
             JSONObject row = rows.getJSONObject(i);
+            LocalDate day = LocalDate.parse(row.getString("collectionDate"));
             posts.add(new FeedbackFeed.Entry(row.getInt("sensorNo"), row.getString("siteName"),
-                    LocalDate.parse(row.getString("collectionDate")), row.getInt("slotStartHour"),
-                    boardPost(row, photoBaseUrl)));
+                    day, row.getInt("slotStartHour"), boardPost(row, photoBaseUrl)));
+            if (!dayCounts.containsKey(day)) dayCounts.put(day, counts.getLong(day.toString()));
         }
-        return new FeedbackFeed(posts, o.getBoolean("hasMore"));
+        return new FeedbackFeed(posts, o.getBoolean("hasMore"), dayCounts);
     }
 
     private static BoardPost boardPost(JSONObject post, String photoBaseUrl) throws JSONException {

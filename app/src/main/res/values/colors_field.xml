@@ -2,9 +2,15 @@
     <!-- Main non-white fill sampled from the supplied university logo. -->
     <color name="cbnu_primary">#B92454</color>
     <color name="cbnu_paper">#FFFAFB</color>
+    <color name="cbnu_screen">#F8E8EF</color>
+    <color name="cbnu_chrome">#F4E0E9</color>
+    <color name="cbnu_header_top">#A51E4C</color>
+    <color name="cbnu_header_bottom">#8D183D</color>
+    <color name="cbnu_header_caption">#FFEDF5</color>
+    <color name="cbnu_quest_summary">#F3DCE7</color>
     <color name="cbnu_ink">#30252C</color>
     <color name="cbnu_muted">#695A62</color>
-    <color name="cbnu_line">#E4D7DE</color>
+    <color name="cbnu_line">#E5C9D5</color>
     <color name="cbnu_error">#942C46</color>
     <color name="cbnu_ripple">#26B92454</color>
     <color name="cbnu_map_label_bg">#EBFFFAFB</color>

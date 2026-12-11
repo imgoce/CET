@@ -138,7 +138,11 @@ class Ui extends Activity {
   }
 
   void eyebrow(LinearLayout p, String s) {
-    TextView v = txt(s, 11, primary, true);
+    eyebrow(p, s, primary);
+  }
+
+  void eyebrow(LinearLayout p, String s, int color) {
+    TextView v = txt(s, 11, color, true);
     v.setLetterSpacing(.10f);
     add(p, v);
   }

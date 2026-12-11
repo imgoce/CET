@@ -16,6 +16,7 @@ import android.widget.Button;
 public final class ActionButtonStyle {
   public enum Tone {
     PRIMARY(0xffbf2d5e, 0xffa91d4d, 0xff971742, 0xff781334),
+    HEADER(0xffbf3865, 0xffa52351, 0xffd76d92, 0xff721230),
     OUTLINE(0xffffffff, 0xfffff2f7, 0xffdec1ce, 0xffcda8b9),
     ROSE(0xfffff5f9, 0xfff4dce8, 0xffd7a3b7, 0xffbf8da2),
     LAVENDER(0xfffaf6ff, 0xffeee4f8, 0xffdac7e6, 0xffc4afd5),
@@ -61,7 +62,8 @@ public final class ActionButtonStyle {
     states.addState(new int[] {PRESSED}, surface(tone, radius, depth, edge, true));
     states.addState(DEFAULT, surface(tone, radius, depth, edge, false));
 
-    int rippleColor = tone == Tone.PRIMARY || tone == Tone.DARK ? 0x33ffffff : 0x26b92454;
+    int rippleColor = tone == Tone.PRIMARY || tone == Tone.HEADER || tone == Tone.DARK
+        ? 0x33ffffff : 0x26b92454;
     ColorStateList ripple = selectable
         ? new ColorStateList(new int[][] {new int[] {SELECTED}, DEFAULT}, new int[] {0x33ffffff, rippleColor})
         : ColorStateList.valueOf(rippleColor);

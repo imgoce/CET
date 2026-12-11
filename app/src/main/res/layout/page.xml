@@ -1,6 +1,6 @@
 <?xml version='1.0' encoding='UTF-8'?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent" android:background="@color/cbnu_paper" android:orientation="vertical">
-  <LinearLayout android:id="@+id/toolbar" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="50dp" android:paddingHorizontal="12dp" android:gravity="center_vertical"/>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent" android:background="@color/cbnu_screen" android:orientation="vertical">
+  <LinearLayout android:id="@+id/toolbar" android:layout_width="match_parent" android:layout_height="wrap_content" android:background="@color/cbnu_chrome" android:minHeight="50dp" android:paddingHorizontal="12dp" android:gravity="center_vertical"/>
   <include layout="@layout/app_header" android:visibility="gone" />
   <LinearLayout
       android:id="@+id/page_controls"
@@ -16,6 +16,7 @@
       android:id="@+id/page_footer"
       android:layout_width="match_parent"
       android:layout_height="wrap_content"
+      android:background="@color/cbnu_chrome"
       android:orientation="vertical"
       android:visibility="gone" />
   <include layout="@layout/bottom_navigation" android:visibility="gone" />

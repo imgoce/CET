@@ -234,11 +234,12 @@ public final class SupabaseTeamDb implements TeamDb {
     }
 
     @Override
-    public void getFeedbackFeed(Integer sensorNo, Integer slotStartHour, boolean ascending,
+    public void getFeedbackFeed(Integer sensorNo, Integer slotStartHour, Issue issue, boolean ascending,
                                 FeedbackFeed.Entry after, Callback<FeedbackFeed> callback) {
-        call("get_feedback_feed", params -> params
+        call("get_feedback_feed_v2", params -> params
                 .put("p_sensor_no", sensorNo == null ? JSONObject.NULL : sensorNo)
                 .put("p_slot_start_hour", slotStartHour == null ? JSONObject.NULL : slotStartHour)
+                .put("p_issue", issue == null ? JSONObject.NULL : issue.name())
                 .put("p_ascending", ascending)
                 .put("p_after_date", after == null ? JSONObject.NULL : after.collectionDate.toString())
                 .put("p_after_hour", after == null ? JSONObject.NULL : after.slotStartHour)

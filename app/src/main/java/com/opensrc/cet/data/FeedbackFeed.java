@@ -3,15 +3,19 @@ package com.opensrc.cet.data;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 public final class FeedbackFeed {
     public final List<Entry> posts;
     public final boolean hasMore;
+    public final Map<LocalDate, Long> dayCounts;
 
-    public FeedbackFeed(List<Entry> posts, boolean hasMore) {
+    public FeedbackFeed(List<Entry> posts, boolean hasMore, Map<LocalDate, Long> dayCounts) {
         this.posts = Collections.unmodifiableList(new ArrayList<>(posts));
         this.hasMore = hasMore;
+        this.dayCounts = Collections.unmodifiableMap(new HashMap<>(dayCounts));
     }
 
     public static final class Entry {

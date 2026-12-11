@@ -3,7 +3,7 @@ package com.opensrc.cet;
 import android.app.*;
 import android.content.res.ColorStateList;
 import android.graphics.drawable.Drawable;
-import android.graphics.drawable.GradientDrawable;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
@@ -18,6 +18,7 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.*;
+import androidx.core.view.WindowCompat;
 import androidx.core.widget.NestedScrollView;
 import com.google.android.material.bottomsheet.BottomSheetBehavior;
 import com.google.android.material.bottomsheet.BottomSheetDialog;
@@ -26,6 +27,7 @@ import com.opensrc.cet.analysis.SiteEnvironmentRules;
 import com.opensrc.cet.data.*;
 import com.opensrc.cet.pet.*;
 import com.opensrc.cet.results.ResultText;
+import java.time.LocalDate;
 import java.util.*;
 
 abstract class FieldPages extends Ui {
@@ -34,6 +36,7 @@ abstract class FieldPages extends Ui {
   LinearLayout body;
   String screen;
   int boardSensor, boardHour = NO_SLOT;
+  Issue boardIssue;
   boolean boardAscending;
   int formSensor, formHour = -1;
   private static final long FEED_REPEAT_MS = 140;
@@ -75,6 +78,17 @@ abstract class FieldPages extends Ui {
 
   abstract void stopScan();
 
+  void setFieldContent(int layout, boolean brandedHeader) {
+    setContentView(layout);
+    int insetColor = getColor(brandedHeader ? R.color.cbnu_header_top : R.color.cbnu_screen);
+    View content = findViewById(android.R.id.content);
+    content.setBackgroundColor(insetColor);
+    WindowCompat.getInsetsController(getWindow(), content).setAppearanceLightStatusBars(!brandedHeader);
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+      getWindow().setStatusBarColor(insetColor);
+    }
+  }
+
   void toast(String message) {
     Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
   }
@@ -109,7 +123,7 @@ abstract class FieldPages extends Ui {
 
   LinearLayout login(boolean restoringAccount) {
     body = null;
-    setContentView(R.layout.login);
+    setFieldContent(R.layout.login, false);
     LinearLayout content = findViewById(R.id.login_content);
     TextView university = txt("충북대학교", 13, primary, true);
     university.setGravity(Gravity.CENTER);
@@ -746,8 +760,8 @@ abstract class FieldPages extends Ui {
   private List<DrawResult.Drop> pendingDrawResults;
   private UUID drawOwner;
   private AlertDialog drawDialog;
-  private static final int DRAW_PLUM = 0xff392238;
   private static final int DRAW_GOLD = 0xffffdf9a;
+  private static final int DRAW_REWARD_TILE = 0xff762844;
 
   @Override protected void onDestroy() {
     drawHandler.removeCallbacksAndMessages(null);
@@ -765,6 +779,7 @@ abstract class FieldPages extends Ui {
       pendingDrawResults = null;
     }
     page("우왕이 스킨 뽑기");
+    ((ScrollView) body.getParent()).setBackgroundResource(R.drawable.draw_screen_background);
     PetState pet = store.state().pet;
     LinearLayout balanceRow = row();
     balanceRow.setGravity(Gravity.END);
@@ -773,6 +788,7 @@ abstract class FieldPages extends Ui {
     if (!preview()) balance.setContentDescription("보유 열매 " + pet.foodBalance + "개");
     gap(body, 22);
     capsuleMachine = new CapsuleMachineView(this);
+    capsuleMachine.setBackgroundResource(R.drawable.draw_machine_glow);
     capsuleMachine.showDraw(drawingOutfit ? drawStartedAt : 0, capsuleDispensedAt);
     body.addView(capsuleMachine, -1, dp(326));
     LinearLayout infoRow = row();
@@ -863,7 +879,7 @@ abstract class FieldPages extends Ui {
       divider.setBackgroundColor(lineColor);
       table.addView(divider, -1, dp(1));
     }
-    showDrawDialog(content, paper, "닫기", null, null);
+    showDrawDialog(content, shape(paper, 22, false), "닫기", null, null);
   }
 
   private void addDrawOddsRow(LinearLayout row, String name, String percent, boolean heading) {
@@ -941,14 +957,11 @@ abstract class FieldPages extends Ui {
     gap(panel, 9);
     SkinPreviewView art = new SkinPreviewView(this, drop.costume, false);
     art.setStars(drop.stars);
-    GradientDrawable glow = new GradientDrawable();
-    glow.setColors(new int[] {0xff6d415c, DRAW_PLUM});
-    glow.setGradientType(GradientDrawable.RADIAL_GRADIENT);
-    glow.setGradientRadius(dp(105));
-    art.setBackground(glow);
+    art.setBackgroundResource(R.drawable.draw_reward_glow);
     panel.addView(art, -1, dp(210));
     boolean worn = drop.costume.equals(store.state().pet.equippedCostume);
-    showDrawDialog(panel, DRAW_PLUM, worn ? "확인" : "지금 착용", worn ? null : "나중에",
+    showDrawDialog(panel, getDrawable(R.drawable.draw_reward_panel),
+        worn ? "확인" : "지금 착용", worn ? null : "나중에",
         worn ? null : () -> store.equip(drop.costume, after("스킨을 착용했어요.")));
   }
 
@@ -974,7 +987,7 @@ abstract class FieldPages extends Ui {
         }
         DrawResult.Drop drop = drops.get(index);
         LinearLayout tile = column();
-        tile.setBackground(shape(0xff57374d, 10, false));
+        tile.setBackground(shape(DRAW_REWARD_TILE, 10, false));
         pad(tile, 3, 4);
         tile.setContentDescription(FieldStore.costumeName(drop.costume)
             + (drop.stars == 0 ? " 새 스킨" : " " + drop.stars + "성"));
@@ -984,7 +997,7 @@ abstract class FieldPages extends Ui {
       }
       gap(panel, 8);
     }
-    showDrawDialog(panel, DRAW_PLUM, "확인", null, null);
+    showDrawDialog(panel, getDrawable(R.drawable.draw_reward_panel), "확인", null, null);
   }
 
   private void addCenteredDrawText(LinearLayout panel, String text, int size, int color) {
@@ -993,13 +1006,13 @@ abstract class FieldPages extends Ui {
     add(panel, label);
   }
 
-  private void showDrawDialog(LinearLayout panel, int background, String confirmLabel,
+  private void showDrawDialog(LinearLayout panel, Drawable background, String confirmLabel,
                               String dismissLabel, Runnable confirmAction) {
     gap(panel, 12);
     ScrollView scroll = new ScrollView(this);
     scroll.addView(panel);
     AlertDialog dialog = new AlertDialog.Builder(this).setView(scroll).create();
-    dialog.getWindow().setBackgroundDrawable(shape(background, 22, false));
+    dialog.getWindow().setBackgroundDrawable(background);
     LinearLayout actions = row();
     actions.setGravity(Gravity.END);
     add(panel, actions);
@@ -1068,7 +1081,7 @@ abstract class FieldPages extends Ui {
 
   private void addQuestSummary(LinearLayout target, long total) {
     LinearLayout summary = row();
-    summary.setBackground(shape(QUEST_BLUSH, 20, true));
+    summary.setBackground(shape(getColor(R.color.cbnu_quest_summary), 20, true));
     pad(summary, 17, 16);
     add(target, summary);
 
@@ -1299,7 +1312,8 @@ abstract class FieldPages extends Ui {
 
     LinearLayout filters = findViewById(R.id.page_controls);
     filters.setVisibility(View.VISIBLE);
-    weighted(filters, boardFilter("센서 선택", boardSensorLabel(boardSensor), () -> {
+    pad(filters, 12, 6);
+    addBoardFilter(filters, "센서 선택", boardSensorLabel(boardSensor), boardSensor != 0, () -> {
       List<Integer> sensors = new ArrayList<>();
       sensors.add(0);
       for (int sensor : sensorNumbers()) sensors.add(sensor);
@@ -1307,9 +1321,8 @@ abstract class FieldPages extends Ui {
         boardSensor = next;
         render();
       });
-    }));
-    gap(filters, 8);
-    weighted(filters, boardFilter("수집 시간대", boardHourLabel(boardHour), () -> {
+    });
+    addBoardFilter(filters, "수집 시간대", boardHourLabel(boardHour), boardHour != NO_SLOT, () -> {
       List<Integer> hours = new ArrayList<>();
       hours.add(NO_SLOT);
       for (int hour : ReviewField.HOURS) hours.add(hour);
@@ -1317,14 +1330,22 @@ abstract class FieldPages extends Ui {
         boardHour = next;
         render();
       });
-    }));
-    gap(filters, 8);
-    weighted(filters, boardFilter("정렬", boardAscending ? "오래된순" : "최신순", () ->
+    });
+    addBoardFilter(filters, "불편 유형", boardIssueLabel(boardIssue), boardIssue != null, () -> {
+      List<Issue> issues = new ArrayList<>();
+      issues.add(null);
+      Collections.addAll(issues, Issue.values());
+      showSensorChoices("불편 유형", issues, boardIssue, this::boardIssueLabel, next -> {
+        boardIssue = next;
+        render();
+      });
+    });
+    addBoardFilter(filters, "정렬", boardAscending ? "오래된순" : "최신순", false, () ->
         showSensorChoices("수집 기록 정렬", Arrays.asList(false, true), boardAscending,
             ascending -> ascending ? "오래된순 (오름차순)" : "최신순 (내림차순)", next -> {
               boardAscending = next;
               render();
-            })));
+            }));
 
     ScrollView scroll = (ScrollView) body.getParent();
     showPageFooter(button("피드백 작성", true, this::openForm));
@@ -1332,13 +1353,13 @@ abstract class FieldPages extends Ui {
     Integer sensor = boardSensor == 0 ? null : boardSensor;
     Integer hour = boardHour == NO_SLOT ? null : boardHour;
     if (preview()) {
-      FeedbackFeed feed = store.review.feed(sensor, hour, boardAscending);
-      appendBoardPosts(body, null, feed.posts);
+      FeedbackFeed feed = store.review.feed(sensor, hour, boardIssue, boardAscending);
+      appendBoardPosts(body, new HashMap<>(), feed);
       if (feed.posts.isEmpty()) copy(body, "조건에 맞는 게시글이 없어요.");
       return;
     }
 
-    BoardFeedView feed = new BoardFeedView(body, scroll, sensor, hour, boardAscending);
+    BoardFeedView feed = new BoardFeedView(body, scroll, sensor, hour, boardIssue, boardAscending);
     scroll.setOnScrollChangeListener((view, x, y, oldX, oldY) -> feed.loadNearEnd());
     feed.load();
   }
@@ -1351,33 +1372,44 @@ abstract class FieldPages extends Ui {
     return hour == NO_SLOT ? "전체" : ResultText.slot(hour);
   }
 
-  private TextView boardFilter(String label, String value, Runnable select) {
+  private String boardIssueLabel(Issue issue) {
+    return issue == null ? "전체" : ResultText.issue(issue);
+  }
+
+  private void addBoardFilter(LinearLayout filters, String label, String value, boolean selected,
+                              Runnable select) {
+    if (filters.getChildCount() > 0) gap(filters, 5);
     android.text.SpannableString text = new android.text.SpannableString(label + "\n" + value + "  ⌄");
     text.setSpan(new android.text.style.ForegroundColorSpan(muted), 0, label.length(), 0);
-    text.setSpan(new android.text.style.RelativeSizeSpan(.8f), 0, label.length(), 0);
+    text.setSpan(new android.text.style.RelativeSizeSpan(.85f), 0, label.length(), 0);
     TextView filter = button("", false, select);
     filter.setText(text);
+    filter.setTextSize(13);
     filter.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
     filter.setMinHeight(dp(54));
-    pad(filter, 8, 5);
+    pad(filter, 6, 5);
+    if (selected) ActionButtonStyle.apply(filter, ActionButtonStyle.Tone.ROSE, 14);
     filter.setContentDescription(label + " · " + value);
-    return filter;
+    weighted(filters, filter);
   }
 
   private final class BoardFeedView {
     private final LinearLayout target;
     private final ScrollView scroll;
     private final Integer sensor, hour;
+    private final Issue issue;
     private final boolean ascending;
+    private final Map<LocalDate, TextView> dayBadges = new HashMap<>();
     private FeedbackFeed.Entry cursor;
-    private java.time.LocalDate lastDay;
     private boolean hasMore = true, loading, failed;
 
-    BoardFeedView(LinearLayout target, ScrollView scroll, Integer sensor, Integer hour, boolean ascending) {
+    BoardFeedView(LinearLayout target, ScrollView scroll, Integer sensor, Integer hour, Issue issue,
+                  boolean ascending) {
       this.target = target;
       this.scroll = scroll;
       this.sensor = sensor;
       this.hour = hour;
+      this.issue = issue;
       this.ascending = ascending;
     }
 
@@ -1390,7 +1422,7 @@ abstract class FieldPages extends Ui {
       loading = true;
       TextView status = txt("게시글을 불러오는 중…", 14, muted, false);
       add(target, status);
-      store.db.getFeedbackFeed(sensor, hour, ascending, cursor, result -> {
+      store.db.getFeedbackFeed(sensor, hour, issue, ascending, cursor, result -> {
         if (!current(target)) return;
         loading = false;
         target.removeView(status);
@@ -1412,7 +1444,7 @@ abstract class FieldPages extends Ui {
         hasMore = result.data.hasMore && !posts.isEmpty();
         if (posts.isEmpty() && cursor == null) copy(target, "조건에 맞는 게시글이 없어요.");
         if (!posts.isEmpty()) {
-          lastDay = appendBoardPosts(target, lastDay, posts);
+          appendBoardPosts(target, dayBadges, result.data);
           cursor = posts.get(posts.size() - 1);
         }
         if (hasMore) scroll.post(this::loadNearEnd);
@@ -1420,15 +1452,27 @@ abstract class FieldPages extends Ui {
     }
   }
 
-  private java.time.LocalDate appendBoardPosts(LinearLayout target, java.time.LocalDate lastDay,
-                                                List<FeedbackFeed.Entry> posts) {
-    for (FeedbackFeed.Entry entry : posts) {
-      if (!entry.collectionDate.equals(lastDay)) {
-        heading(target, entry.collectionDate + " 수집");
-        lastDay = entry.collectionDate;
+  private void appendBoardPosts(LinearLayout target, Map<LocalDate, TextView> dayBadges,
+                                FeedbackFeed feed) {
+    for (FeedbackFeed.Entry entry : feed.posts) {
+      LocalDate day = entry.collectionDate;
+      TextView badge = dayBadges.get(day);
+      if (badge == null) {
+        gap(target, 14);
+        LinearLayout dateRow = row();
+        TextView dateLabel = txt(day + " 수집", 18, ink, true);
+        androidx.core.view.ViewCompat.setAccessibilityHeading(dateLabel, true);
+        weighted(dateRow, dateLabel);
+        gap(dateRow, 8);
+        badge = smallTag(dateRow, "");
+        badge.setBackground(shape(getColor(R.color.cbnu_chrome), 16, true));
+        dayBadges.put(day, badge);
+        add(target, dateRow);
+        gap(target, 7);
       } else {
         gap(target, 8);
       }
+      badge.setText("의견 " + feed.dayCounts.get(day) + "건");
       BoardPost post = entry.post;
       LinearLayout item = card(target);
       item.setFocusable(true);
@@ -1448,7 +1492,6 @@ abstract class FieldPages extends Ui {
         add(item, memo);
       }
     }
-    return lastDay;
   }
 
   private static final java.time.format.DateTimeFormatter BOARD_SUBMITTED_AT =
@@ -1913,6 +1956,7 @@ abstract class FieldPages extends Ui {
             resetDraft();
             boardSensor = result.sensorNo;
             boardHour = result.slotStartHour;
+            boardIssue = null;
             store.refreshUser(error -> {});
             openBoard();
             String food = result.awardedFood > 0
@@ -1964,6 +2008,7 @@ abstract class FieldPages extends Ui {
           a != 1 || b != 1 || !selected.contains(Issue.NONE), selected, d.photo != null);
       boardSensor = formSensor;
       boardHour = formHour;
+      boardIssue = null;
       resetDraft();
       openBoard();
       ActionButtonStyle.show(new AlertDialog.Builder(this).setTitle("테스트 피드백 결과").setMessage(result)

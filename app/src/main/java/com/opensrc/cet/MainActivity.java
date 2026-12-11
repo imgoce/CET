@@ -118,6 +118,8 @@ public final class MainActivity extends FieldPages
     if (state != null) {
       boardSensor = state.getInt("boardSensor", 0);
       boardHour = state.getInt("boardHour", NO_SLOT);
+      String issue = state.getString("boardIssue");
+      boardIssue = issue == null ? null : Issue.valueOf(issue);
       boardAscending = state.getBoolean("boardAscending");
       formSensor = state.getInt("formSensor");
       formHour = state.getInt("formHour", NO_SLOT);
@@ -138,6 +140,7 @@ public final class MainActivity extends FieldPages
     out.putString("page", screen);
     out.putInt("boardSensor", boardSensor);
     out.putInt("boardHour", boardHour);
+    out.putString("boardIssue", boardIssue == null ? null : boardIssue.name());
     out.putBoolean("boardAscending", boardAscending);
     out.putInt("formSensor", formSensor);
     out.putInt("formHour", formHour);
@@ -385,10 +388,11 @@ public final class MainActivity extends FieldPages
 
   @Override
   void page(String title) {
-    setContentView(R.layout.page);
+    boolean brandedHeader = isSecondaryTab(screen);
+    setFieldContent(R.layout.page, brandedHeader);
     body = findViewById(R.id.body);
     LinearLayout top = findViewById(R.id.toolbar);
-    if (isSecondaryTab(screen)) {
+    if (brandedHeader) {
       top.setVisibility(View.GONE);
       bindAppHeader();
       bindBottomNavigation();
@@ -405,7 +409,7 @@ public final class MainActivity extends FieldPages
 
   private void home() {
     body = null;
-    setContentView(R.layout.home);
+    setFieldContent(R.layout.home, true);
     mapHost = findViewById(R.id.map);
     mapNotice = findViewById(R.id.map_notice);
     if (!preview() && foreground) {
@@ -593,15 +597,17 @@ public final class MainActivity extends FieldPages
   private void bindAppHeader() {
     findViewById(R.id.app_header).setVisibility(View.VISIBLE);
     LinearLayout title = findViewById(R.id.app_header_title);
-    eyebrow(title, "충북대학교");
+    eyebrow(title, "충북대학교", getColor(R.color.cbnu_header_caption));
     gap(title, 2);
-    add(title, txt("C.E.T.", 23, ink, true));
+    add(title, txt("C.E.T.", 23, WHITE, true));
 
     LinearLayout menu = findViewById(R.id.menu);
     TextView toggle = button("메뉴", false, () -> showMenu(menu));
+    toggle.setTextColor(WHITE);
+    ActionButtonStyle.apply(toggle, ActionButtonStyle.Tone.HEADER, 14);
     Drawable icon = getDrawable(R.drawable.menu_lines);
     icon.setBounds(0, 0, dp(18), dp(18));
-    icon.setTint(primary);
+    icon.setTint(WHITE);
     toggle.setCompoundDrawables(icon, null, null, null);
     toggle.setCompoundDrawablePadding(dp(4));
     toggle.setContentDescription("메뉴 열기");

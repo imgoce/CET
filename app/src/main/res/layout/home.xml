@@ -1,5 +1,5 @@
 <?xml version='1.0' encoding='UTF-8'?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:background="@color/cbnu_paper">
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:background="@color/cbnu_screen">
   <include layout="@layout/app_header" />
   <FrameLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1">
     <FrameLayout android:id="@+id/map" android:layout_width="match_parent" android:layout_height="match_parent" android:contentDescription="충북대 개신캠퍼스 오프라인 지도"/>

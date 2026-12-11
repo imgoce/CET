@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="results_blush">#F8E8EF</color>
+    <color name="results_blush">@color/cbnu_screen</color>
     <color name="results_candidate_text">#912346</color>
     <color name="results_neutral">#F0EAEE</color>
     <color name="results_teal">#286B68</color>
@@ -21,7 +21,7 @@
         <item name="colorOutline">@color/cbnu_line</item>
         <item name="colorOutlineVariant">@color/cbnu_line</item>
         <item name="colorError">@color/cbnu_error</item>
-        <item name="android:windowBackground">@color/cbnu_paper</item>
+        <item name="android:windowBackground">@color/cbnu_screen</item>
         <item name="android:windowLightNavigationBar">true</item>
         <item name="bottomSheetDialogTheme">@style/ThemeOverlay.CET.ResultsSheet</item>
     </style>
