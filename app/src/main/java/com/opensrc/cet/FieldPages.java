@@ -45,20 +45,29 @@ abstract class FieldPages extends Ui {
   private LinearLayout petScene;
   private long displayedPetLevel;
   private TextView heldFeedButton;
-  private final Deque<PetState> pendingEvolutions = new ArrayDeque<>();
-  private AlertDialog evolutionDialog;
+  private final Deque<FeedResult> pendingGrowthNotices = new ArrayDeque<>();
+  private AlertDialog growthDialog;
   private boolean petUiResumed;
   private boolean petRefreshDeferred;
   private final Runnable repeatFeed = new Runnable() {
     @Override public void run() {
       TextView button = heldFeedButton;
       if (button == null) return;
-      if (!button.isAttachedToWindow() || !button.hasWindowFocus() || !button.isPressed()) {
+      if (!button.isAttachedToWindow() || !button.hasWindowFocus() || !button.isPressed()
+          || hasGrowthNotice()) {
         stopFeedRepeat();
         finishFeedPress();
         return;
       }
-      if (givePetFood() && heldFeedButton == button) button.postDelayed(this, FEED_REPEAT_MS);
+      // Wait for the previous result before accepting another automatic feed.
+      if (store.pendingFeeds() > 0) {
+        store.resumeFeeds(FieldPages.this::onFed);
+      } else if (!givePetFood()) {
+        stopFeedRepeat();
+        finishFeedPress();
+        return;
+      }
+      if (heldFeedButton == button) button.postDelayed(this, FEED_REPEAT_MS);
     }
   };
 
@@ -264,7 +273,7 @@ abstract class FieldPages extends Ui {
     bar(quota, shadow, 5);
     gap(body, 12);
     add(body, button("랭킹", false, () -> go("rank")));
-    if (!preview() && store.pendingFeeds() > 0) store.resumeFeeds(this::onFed);
+    if (!preview() && !hasGrowthNotice() && store.pendingFeeds() > 0) store.resumeFeeds(this::onFed);
   }
 
   private void updatePetGrowth(PetState pet) {
@@ -281,13 +290,13 @@ abstract class FieldPages extends Ui {
     petProgressBar.setProgress((int) pet.progress);
     petFood.setText("보유 먹이 " + available + "개   ·   " + FieldStore.costumeName(pet.equippedCostume));
     feedButton.setText(pending == 0 ? "먹이 1개 주기" : "먹이 1개 주기 · 전송 중 " + pending);
-    boolean canFeed = !preview() && available > 0;
+    boolean canFeed = !preview() && !hasGrowthNotice() && available > 0;
     feedButton.setEnabled(canFeed || heldFeedButton == feedButton);
     feedButton.setAlpha(canFeed ? 1f : .52f);
   }
 
   private boolean givePetFood() {
-    if (preview() || !"pet".equals(screen)
+    if (preview() || !"pet".equals(screen) || hasGrowthNotice()
         || store.state().pet.foodBalance <= store.pendingFeeds()) return false;
     store.feed(this::onFed);
     updatePetGrowth(store.state().pet);
@@ -296,6 +305,7 @@ abstract class FieldPages extends Ui {
 
   private void bindFeedHold(TextView button) {
     button.setOnLongClickListener(view -> {
+      if (hasGrowthNotice()) return true;
       if (button.isPressed()) {
         heldFeedButton = button;
         repeatFeed.run();
@@ -321,7 +331,7 @@ abstract class FieldPages extends Ui {
       @Override public void onViewDetachedFromWindow(View view) {
         if (heldFeedButton == button) {
           stopFeedRepeat();
-          getWindow().getDecorView().post(FieldPages.this::showPendingEvolution);
+          getWindow().getDecorView().post(FieldPages.this::showPendingGrowth);
         }
       }
     });
@@ -347,7 +357,7 @@ abstract class FieldPages extends Ui {
       if (petRefreshDeferred) render();
       else updatePetGrowth(store.state().pet);
     }
-    showPendingEvolution();
+    showPendingGrowth();
   }
 
   @Override protected void onPause() {
@@ -362,34 +372,69 @@ abstract class FieldPages extends Ui {
     finishFeedPress();
   }
 
-  /** 먹이 응답 하나. 진화는 서버가 확정한 한 건당 한 번만 컷신을 보여준다. */
-  void onFed(com.opensrc.cet.data.FeedResult r, String error) {
+  /** A growth event ends the current press before the notice is shown. */
+  void onFed(FeedResult result, String error) {
     if (isFinishing() || isDestroyed()) return;
-    if ("pet".equals(screen)) updatePetGrowth(store.state().pet);
     if (error != null) {
       stopFeedRepeat();
       toast(error);
       finishFeedPress();
       return;
     }
-    PetState next = r.pet;
-    if (r.evolved && store.claimEvolutionCutscene(next.level)) {
-      pendingEvolutions.addLast(next);
-      showPendingEvolution();
-      return;
+    if (result.leveledUp || result.evolved) {
+      stopFeedRepeat();
+      if (feedButton != null) {
+        feedButton.cancelLongPress();
+        feedButton.setPressed(false);
+      }
+      if (store.claimGrowthNotice(result)) pendingGrowthNotices.addLast(result);
+      finishFeedPress();
+    } else if ("pet".equals(screen)) {
+      updatePetGrowth(store.state().pet);
     }
-    if (r.leveledUp && !r.replayed) toast("레벨 업! Lv." + next.level);
   }
 
-  private void showPendingEvolution() {
-    if (pendingEvolutions.isEmpty() || !petUiResumed || heldFeedButton != null || evolutionDialog != null
+  private boolean hasGrowthNotice() {
+    return growthDialog != null || !pendingGrowthNotices.isEmpty();
+  }
+
+  private void showPendingGrowth() {
+    if (pendingGrowthNotices.isEmpty() || !petUiResumed || growthDialog != null
         || isFinishing() || isDestroyed()) return;
-    PetState next = pendingEvolutions.removeFirst();
+    FeedResult event = pendingGrowthNotices.removeFirst();
     LinearLayout panel = column();
     pad(panel, 18, 14);
-    AlertDialog dialog = new AlertDialog.Builder(this).setView(panel).create();
-    dialog.getWindow().setBackgroundDrawable(shape(EvolutionView.BACKGROUND_COLOR, 20, false));
+    ScrollView scroll = new ScrollView(this);
+    scroll.addView(panel);
+    AlertDialog dialog = new AlertDialog.Builder(this).setView(scroll).setCancelable(false).create();
+    if (event.evolved) {
+      showEvolution(panel, dialog, event.pet);
+    } else {
+      showLevelUp(panel, dialog, event.pet);
+    }
+    growthDialog = dialog;
+    dialog.setOnDismissListener(ignored -> {
+      growthDialog = null;
+      finishFeedPress();
+    });
+    dialog.show();
+  }
 
+  private void showLevelUp(LinearLayout panel, AlertDialog dialog, PetState next) {
+    dialog.getWindow().setBackgroundDrawableResource(R.drawable.pet_level_up_panel);
+    addCenteredText(panel, "레벨업!", 21, REWARD_GOLD);
+    gap(panel, 3);
+    addCenteredText(panel, "Lv." + next.level, 38, WHITE);
+    SkinPreviewView art = new SkinPreviewView(this, (int) next.level, next.equippedCostume, false);
+    art.setStars(next.stars(next.equippedCostume));
+    art.setBackgroundResource(R.drawable.pet_level_up_glow);
+    panel.addView(art, -1, dp(156));
+    gap(panel, 8);
+    add(panel, button("확인", false, dialog::dismiss));
+  }
+
+  private void showEvolution(LinearLayout panel, AlertDialog dialog, PetState next) {
+    dialog.getWindow().setBackgroundDrawable(shape(EvolutionView.BACKGROUND_COLOR, 20, false));
     TextView title = txt("진화하고 있어요…", 21, WHITE, true);
     title.setGravity(Gravity.CENTER);
     title.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
@@ -406,16 +451,7 @@ abstract class FieldPages extends Ui {
         });
     panel.addView(cut, -1, dp(230));
     gap(panel, 8);
-    LinearLayout.LayoutParams confirmPosition = new LinearLayout.LayoutParams(-2, -2);
-    confirmPosition.gravity = Gravity.END;
-    panel.addView(confirm, confirmPosition);
-
-    evolutionDialog = dialog;
-    dialog.setOnDismissListener(ignored -> {
-      evolutionDialog = null;
-      showPendingEvolution();
-    });
-    dialog.show();
+    add(panel, confirm);
   }
 
   static String starText(int stars) {
@@ -760,10 +796,17 @@ abstract class FieldPages extends Ui {
   private List<DrawResult.Drop> pendingDrawResults;
   private UUID drawOwner;
   private AlertDialog drawDialog;
-  private static final int DRAW_GOLD = 0xffffdf9a;
+  private static final int REWARD_GOLD = 0xffffdf9a;
   private static final int DRAW_REWARD_TILE = 0xff762844;
 
   @Override protected void onDestroy() {
+    stopFeedRepeat();
+    pendingGrowthNotices.clear();
+    if (growthDialog != null) {
+      growthDialog.setOnDismissListener(null);
+      growthDialog.dismiss();
+      growthDialog = null;
+    }
     drawHandler.removeCallbacksAndMessages(null);
     if (skinDetailDialog != null) skinDetailDialog.dismiss();
     if (drawDialog != null) drawDialog.dismiss();
@@ -949,11 +992,11 @@ abstract class FieldPages extends Ui {
   private void showSingleDrop(DrawResult.Drop drop) {
     LinearLayout panel = column();
     pad(panel, 18, 18);
-    addCenteredDrawText(panel, drop.stars == 0 ? "새 스킨 획득" : "성급 상승", 17, DRAW_GOLD);
+    addCenteredText(panel, drop.stars == 0 ? "새 스킨 획득" : "성급 상승", 17, REWARD_GOLD);
     gap(panel, 8);
-    addCenteredDrawText(panel, FieldStore.costumeName(drop.costume), 28, WHITE);
+    addCenteredText(panel, FieldStore.costumeName(drop.costume), 28, WHITE);
     gap(panel, 10);
-    addCenteredDrawText(panel, drop.rarity + "  " + skinStars(drop.stars), 16, DRAW_GOLD);
+    addCenteredText(panel, drop.rarity + "  " + skinStars(drop.stars), 16, REWARD_GOLD);
     gap(panel, 9);
     SkinPreviewView art = new SkinPreviewView(this, drop.costume, false);
     art.setStars(drop.stars);
@@ -968,12 +1011,12 @@ abstract class FieldPages extends Ui {
   private void showBundleDrops(List<DrawResult.Drop> drops) {
     LinearLayout panel = column();
     pad(panel, 18, 18);
-    addCenteredDrawText(panel, "10+1회 뽑기 결과", 23, WHITE);
+    addCenteredText(panel, "10+1회 뽑기 결과", 23, WHITE);
     gap(panel, 9);
     int acquired = 0;
     for (DrawResult.Drop drop : drops) if (drop.stars == 0) acquired++;
-    addCenteredDrawText(panel, "새 스킨 " + acquired + "종 · 성급 상승 " + (drops.size() - acquired) + "회",
-        15, DRAW_GOLD);
+    addCenteredText(panel, "새 스킨 " + acquired + "종 · 성급 상승 " + (drops.size() - acquired) + "회",
+        15, REWARD_GOLD);
     gap(panel, 14);
     for (int start = 0; start < drops.size(); start += 4) {
       LinearLayout grid = row();
@@ -992,7 +1035,7 @@ abstract class FieldPages extends Ui {
         tile.setContentDescription(FieldStore.costumeName(drop.costume)
             + (drop.stars == 0 ? " 새 스킨" : " " + drop.stars + "성"));
         tile.addView(skinIcon(drop.costume, false), -1, dp(48));
-        addCenteredDrawText(tile, drop.stars == 0 ? "새 스킨" : skinStars(drop.stars), 10, DRAW_GOLD);
+        addCenteredText(tile, drop.stars == 0 ? "새 스킨" : skinStars(drop.stars), 10, REWARD_GOLD);
         weighted(grid, tile);
       }
       gap(panel, 8);
@@ -1000,7 +1043,7 @@ abstract class FieldPages extends Ui {
     showDrawDialog(panel, getDrawable(R.drawable.draw_reward_panel), "확인", null, null);
   }
 
-  private void addCenteredDrawText(LinearLayout panel, String text, int size, int color) {
+  private void addCenteredText(LinearLayout panel, String text, int size, int color) {
     TextView label = txt(text, size, color, true);
     label.setGravity(Gravity.CENTER);
     add(panel, label);

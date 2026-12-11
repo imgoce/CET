@@ -41,11 +41,11 @@ public class PetCostumesTest {
 
     @Test
     public void 기존_코드_표시_예시() {
-        assertEquals("안전 작업복", Costumes.name(Costumes.SPROUT));
-        assertEquals("드레스 B", Costumes.name(Costumes.RIBBON));
-        assertEquals("아이언맨 슈트", Costumes.name(Costumes.STAR));
-        assertEquals("곤룡포", Costumes.name(Costumes.CROWN));
-        assertEquals("구름 무늬 망토", Costumes.name("CLOUD_CLOAK"));
+        assertEquals("현장반장 우왕이", Costumes.name(Costumes.SPROUT));
+        assertEquals("백설공주 우왕이", Costumes.name(Costumes.RIBBON));
+        assertEquals("아이언 우왕", Costumes.name(Costumes.STAR));
+        assertEquals("우왕 전하", Costumes.name(Costumes.CROWN));
+        assertEquals("아카츠키 우왕이", Costumes.name("CLOUD_CLOAK"));
         assertEquals(Costumes.SSR, Costumes.rarity("CLOUD_CLOAK"));
         assertEquals(Costumes.SR, Costumes.rarity("DETECTIVE"));
         assertEquals(Costumes.R, Costumes.rarity("VARSITY"));

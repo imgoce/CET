@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape>
+            <gradient
+                android:type="radial"
+                android:gradientRadius="63%p"
+                android:startColor="#CD7295"
+                android:centerColor="#AB466E"
+                android:endColor="#007C284A" />
+        </shape>
+    </item>
+    <item>
+        <vector android:width="240dp" android:height="156dp"
+            android:viewportWidth="240" android:viewportHeight="156">
+            <path android:fillColor="#FFDF9A"
+                android:pathData="M45,47 Q47,53 53,55 Q47,57 45,63 Q43,57 37,55 Q43,53 45,47 Z M194,35 Q196,41 202,43 Q196,45 194,51 Q192,45 186,43 Q192,41 194,35 Z M189,105 Q190,109 194,110 Q190,111 189,115 Q188,111 184,110 Q188,109 189,105 Z" />
+        </vector>
+    </item>
+</layer-list>

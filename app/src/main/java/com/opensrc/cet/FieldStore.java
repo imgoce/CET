@@ -360,10 +360,12 @@ final class FieldStore {
         });
   }
 
-  /** 진화 컷신은 서버가 확정한 진화 한 건당 한 번만 (재전송·재접속에서 반복하지 않음) */
-  boolean claimEvolutionCutscene(long level) {
-    if (account.getLong("evolutionShown", 0) >= level) return false;
-    account.edit().putLong("evolutionShown", level).apply();
+  /** Shows each confirmed growth event once, including a response recovered by retry. */
+  boolean claimGrowthNotice(FeedResult result) {
+    String key = result.evolved ? "evolutionShown" : "levelUpShown";
+    long level = result.pet.level;
+    if (account.getLong(key, 0) >= level) return false;
+    account.edit().putLong(key, level).apply();
     return true;
   }
 
