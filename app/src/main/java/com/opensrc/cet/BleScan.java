@@ -72,12 +72,26 @@ final class BleScan {
   final Map<Integer, Measurement> visible = new TreeMap<>();
 
   /**
-   * 이번 실행에서 이미 전송한 (센서, 측정시각). 기여 여부와 상관없이 한 번 보낸 측정은 다시 보내지 않는다.
-   * 센서가 다음 측정을 하기 전까지 같은 값을 반복 광고해도 공용 서버에 중복 기록이 쌓이지 않게 한다.
+   * 이 폰에서 이미 전송한 (센서, 측정시각)과 공용 경로. 기여 여부와 상관없이 한 번 보낸 측정은 공용 서버에 다시 보내지 않는다.
+   * 센서가 다음 측정을 하기 전까지 같은 값을 반복 광고해도, 앱을 다시 켜도 공용 서버에 중복 기록이 쌓이지 않게 한다.
+   * 값이 null 이면 아직 공용 결과를 받지 못한 측정이다.
    */
-  private final Map<String, PendingCollection> sent = new HashMap<>();
-  /** 서버가 이번 사용자의 개인 기여로 승인한 (센서, 측정시각). 기여 후보에서 먼저 제외한다 (DC-5-3) */
-  private final Set<String> credited = new HashSet<>();
+  private final Map<String, Published> sent = new HashMap<>();
+  /** 사용자별 승인 이력과 전송 이력을 보관하는 기기 저장소 */
+  private final android.content.SharedPreferences history;
+  /** 이력 보관 기간. 측정 시각 기준이며, 센서는 그 사이 새 측정을 만든다 */
+  private static final java.time.Duration HISTORY_KEEP = java.time.Duration.ofHours(48);
+
+  /** 팀 DB 까지 저장된 측정의 공용 경로 */
+  private static final class Published {
+    final PublicRoute route;
+    final Long publicId;
+
+    Published(PublicRoute route, Long publicId) {
+      this.route = route;
+      this.publicId = publicId;
+    }
+  }
   /** 진단: 이번 수집에서 받은 모든 BLE 광고 수와, 센서 후보인데 버려진 광고 (MAC → 사유) */
   int rawSeen;
   final Map<String, String> rejected = new LinkedHashMap<>();
@@ -134,6 +148,8 @@ final class BleScan {
   BleScan(Context c, Host host) {
     context = c.getApplicationContext();
     this.host = host;
+    history = context.getSharedPreferences("ble_history", 0);
+    loadSent();
     uploader =
         new CollectionUploader(
             AppServices.publicApi()::upload,
@@ -365,6 +381,8 @@ final class BleScan {
     buffer.removeIf(m -> m.collectedAt.isBefore(closedAt));
     completed++;
     Location fix = host.fix();
+    UUID user = host.userId();
+    Set<String> credited = creditedFor(user);
     Optional<CollectionWindowSelector.Selection<Measurement>> picked =
         selector.select(start, closedAt, window,
             (sensor, measuredAt) -> credited.contains(key(sensor, measuredAt)),
@@ -397,7 +415,6 @@ final class BleScan {
       host.changed();
       return;
     }
-    UUID user = host.userId();
     if (user == null) {
       host.changed();
       return;
@@ -406,7 +423,7 @@ final class BleScan {
     String device = DeviceId.get(context);
     UUID windowId = UUID.randomUUID();
     for (Measurement m : fresh) {
-      sent.put(key(m.sensorNo, m.measuredAt), null);   // 공용 결과가 오기 전에도 다시 보내지 않는다
+      markSent(key(m.sensorNo, m.measuredAt), null);   // 공용 결과가 오기 전에도 다시 보내지 않는다
       sentCount++;
       UUID collection = UUID.randomUUID();
       sessionCollections.add(collection);
@@ -414,7 +431,7 @@ final class BleScan {
           PublicRoute.UPLOADED, null), device, this::onUpload);
     }
     if (resubmit != null) {
-      PendingCollection first = sent.get(key(resubmit.sensorNo, resubmit.measuredAt));
+      Published first = sent.get(key(resubmit.sensorNo, resubmit.measuredAt));
       UUID collection = UUID.randomUUID();
       sessionCollections.add(collection);
       uploader.submitPublished(new CollectionInput(collection, user, windowId, start, candidate,
@@ -425,6 +442,58 @@ final class BleScan {
 
   private static String key(int sensor, Instant measuredAt) {
     return sensor + "@" + measuredAt;
+  }
+
+  /** 보관 기간이 지난 이력인지 (키의 측정 시각 기준) */
+  private static boolean stale(String key) {
+    int at = key.indexOf('@');
+    if (at < 0) return true;
+    int end = key.indexOf('|', at);
+    try {
+      Instant measured = Instant.parse(end < 0 ? key.substring(at + 1) : key.substring(at + 1, end));
+      return measured.isBefore(Instant.now().minus(HISTORY_KEEP));
+    } catch (java.time.format.DateTimeParseException e) {
+      return true;
+    }
+  }
+
+  /**
+   * 서버가 이 사용자의 개인 기여로 승인한 (센서, 측정시각). 기여 후보에서 먼저 제외한다 (§06-3).
+   * 사용자마다 따로 보관하므로 같은 폰에서 계정을 바꿔도 다른 사용자의 이력이 섞이지 않는다.
+   */
+  private Set<String> creditedFor(UUID user) {
+    if (user == null) return Collections.emptySet();
+    return new HashSet<>(history.getStringSet("credited." + user, Collections.emptySet()));
+  }
+
+  private void addCredited(UUID user, String key) {
+    Set<String> keys = creditedFor(user);
+    keys.removeIf(BleScan::stale);
+    keys.add(key);
+    history.edit().putStringSet("credited." + user, keys).apply();
+  }
+
+  private void loadSent() {
+    for (String entry : history.getStringSet("sent", Collections.emptySet())) {
+      if (stale(entry)) continue;
+      String[] part = entry.split("\\|", -1);
+      if (part.length != 3) continue;
+      sent.put(part[0], part[1].isEmpty() ? null
+          : new Published(PublicRoute.valueOf(part[1]), part[2].isEmpty() ? null : Long.valueOf(part[2])));
+    }
+  }
+
+  private void markSent(String key, Published published) {
+    sent.put(key, published);
+    Set<String> entries = new HashSet<>();
+    for (Map.Entry<String, Published> e : sent.entrySet()) {
+      if (stale(e.getKey())) continue;
+      Published p = e.getValue();
+      entries.add(e.getKey() + "|" + (p == null ? "" : p.route.name()) + "|"
+          + (p == null || p.publicId == null ? "" : p.publicId));
+    }
+    sent.keySet().removeIf(BleScan::stale);
+    history.edit().putStringSet("sent", entries).apply();
   }
 
   /** 전송 결과. "저장"(표본 전송 완료)과 "기여 인정"(서버 승인)을 구분해 보여 준다 */
@@ -438,13 +507,15 @@ final class BleScan {
     switch (outcome) {
       case SAVED:
         // 팀 DB 까지 저장된 측정의 공용 경로를 기억해 두면, 나중에 후보가 될 때 공용 재전송 없이 기여를 신청한다
-        if (sent.containsKey(k)) sent.put(k, record);
+        if (sent.containsKey(k)) markSent(k, new Published(record.route, record.publicId));
+        // 승인은 요청을 보낸 사용자의 이력에만 남긴다. 계정을 바꾼 뒤 늦게 온 응답도 원래 사용자에게 반영한다
+        boolean mine = record.draft.userId.equals(host.userId());
         if (r != null && r.credited) {
-          credited.add(k);
-          if (currentSession && !r.replayed) creditedCount++;
+          addCredited(record.draft.userId, k);
+          if (currentSession && mine && !r.replayed) creditedCount++;
         }
         status = "";
-        if (r != null && record.draft.userId.equals(host.userId())) host.credited(r);
+        if (r != null && mine) host.credited(r);
         break;
       case QUEUED_PUBLIC:
         status = "센서 " + sensor + " · 전송 대기";
