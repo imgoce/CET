@@ -521,7 +521,7 @@ final class BleScan {
         status = "센서 " + sensor + " · 전송 대기";
         break;
       case PUBLIC_UNKNOWN:
-        status = "센서 " + sensor + " · 저장 확인 필요";
+        status = "센서 " + sensor + " · 공용 저장 확인 필요";
         break;
       case PUBLIC_INPUT_ERROR:
         status = "센서 " + sensor + " · 측정값 오류";
