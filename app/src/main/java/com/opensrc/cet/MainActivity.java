@@ -4,7 +4,9 @@ import android.Manifest;
 import android.app.*;
 import android.content.*;
 import android.content.pm.PackageManager;
+import android.content.res.ColorStateList;
 import android.graphics.drawable.Drawable;
+import android.graphics.drawable.RippleDrawable;
 import android.location.*;
 import android.os.*;
 import android.view.*;
@@ -614,30 +616,14 @@ public final class MainActivity extends FieldPages
     }
     String[] names = {"스킨 도감", "뽑기", "피드백", "일일 퀘스트", "설정"},
         pages = {"catalog", "draw", "board", "daily", "settings"};
-    int[] icons = {R.drawable.book, R.drawable.star, R.drawable.chat, android.R.drawable.checkbox_on_background, R.drawable.sliders};
+    int[] icons = {R.drawable.book, R.drawable.menu_capsule, R.drawable.chat,
+        R.drawable.menu_quest, R.drawable.sliders};
     LinearLayout panel = column();
     pad(panel, 5, 5);
-    add(panel, button("지점 선택", false, () -> {
-      menuPopup.dismiss();
-      chooseSite();
-    }));
+    addMenuItem(panel, "지점 선택", R.drawable.menu_site_pin, true, this::chooseSite);
     for (int i = 0; i < names.length; i++) {
-      final String dest = pages[i];
-      TextView item =
-          button(
-              names[i],
-              false,
-              () -> {
-                menuPopup.dismiss();
-                go(dest);
-              });
-      item.setBackground(shape(WHITE, 12, false));
-      Drawable icon = getDrawable(icons[i]);
-      icon.setBounds(0, 0, dp(18), dp(18));
-      icon.setTint(primary);
-      item.setCompoundDrawables(icon, null, null, null);
-      item.setCompoundDrawablePadding(dp(10));
-      add(panel, item);
+      String destination = pages[i];
+      addMenuItem(panel, names[i], icons[i], false, () -> go(destination));
     }
     ScrollView scroll = new ScrollView(this);
     scroll.addView(panel);
@@ -647,6 +633,22 @@ public final class MainActivity extends FieldPages
     menuPopup.setElevation(dp(7));
     menuPopup.setOnDismissListener(() -> menuPopup = null);
     menuPopup.showAsDropDown(anchor, 0, dp(3), Gravity.END);
+  }
+
+  private void addMenuItem(LinearLayout panel, String label, int icon, boolean outlined,
+                           Runnable action) {
+    TextView item = button(label, false, () -> {
+      menuPopup.dismiss();
+      action.run();
+    });
+    item.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+    item.setTextSize(14);
+    pad(item, 10, 5);
+    item.setBackground(new RippleDrawable(ColorStateList.valueOf(getColor(R.color.cbnu_ripple)),
+        shape(WHITE, 11, outlined), null));
+    item.setCompoundDrawablesRelativeWithIntrinsicBounds(icon, 0, 0, 0);
+    item.setCompoundDrawablePadding(dp(9));
+    add(panel, item);
   }
 
   private void drawSheet() {

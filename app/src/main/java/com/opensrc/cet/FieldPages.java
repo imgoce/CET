@@ -10,13 +10,19 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.text.InputType;
+import android.text.SpannableString;
+import android.text.Spanned;
 import android.text.TextUtils;
+import android.text.style.RelativeSizeSpan;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.*;
+import androidx.core.widget.NestedScrollView;
+import com.google.android.material.bottomsheet.BottomSheetBehavior;
+import com.google.android.material.bottomsheet.BottomSheetDialog;
 import com.opensrc.cet.analysis.SensorRegistry;
 import com.opensrc.cet.analysis.SiteEnvironmentRules;
 import com.opensrc.cet.data.*;
@@ -1027,63 +1033,170 @@ abstract class FieldPages extends Ui {
     dialog.show();
   }
 
-  private boolean sitesExpanded;
+  private static final int QUEST_BLUSH = 0xfff9eaf0;
+  private static final int COLLECTIONS_PER_REWARD = 5;
 
   void dailyPage() {
     page("일일 퀘스트");
     LinearLayout target = body;
-    TextView loading = txt("오늘의 퀘스트를 불러오는 중…", 16, muted, false);
+    TextView loading = txt("일일 퀘스트를 불러오는 중…", 14, muted, false);
     add(target, loading);
     if (preview()) {
-      loading.setText("닉네임으로 접속하면 오늘의 퀘스트를 확인할 수 있어요.");
+      loading.setText("로그인 후 일일 퀘스트를 확인할 수 있어요.");
       return;
     }
+
+    LinearLayout toolbar = findViewById(R.id.toolbar);
+    TextView refresh = button("새로고침", false, this::render);
+    refresh.setTextSize(13);
+    refresh.setBackground(new RippleDrawable(ColorStateList.valueOf(getColor(R.color.cbnu_ripple)),
+        shape(paper, 12, false), null));
+    refresh.setEnabled(false);
+    toolbar.addView(refresh, -2, -2);
     store.db.getDailyQuests(store.id, result -> {
       if (!current(target)) return;
-      if (!result.ok) { retry(target, loading, FieldStore.message(result.error)); return; }
+      refresh.setEnabled(true);
+      if (!result.ok) {
+        loading.setText(FieldStore.message(result.error));
+        return;
+      }
       DailyQuests q = result.data;
       target.removeView(loading);
-      eyebrow(target, q.day + "  ·  매일 00:00 초기화 (한국시간)");
-      int total = q.firstFood + q.normalFood + q.shadowFood + q.feedbackFood;
-      add(target, txt("오늘 획득한 먹이 " + total + "개", 24, ink, true));
-      int completed = q.completedSites.size();
-      LinearLayout first = card(target);
-      add(first, txt("센서별 첫 수집", 17, ink, true));
-      copy(first, completed + " / " + q.sites.size() + "곳 · 새 지점마다 먹이 +" + PetRewards.FIRST_SENSOR_DAY_FOOD);
-      bar(first, completed, Math.max(1, q.sites.size()));
-      copy(first, "오늘 지급된 먹이 " + q.firstFood + "개");
-      LinearLayout details = column();
-      for (int n : q.sites) copy(details, (q.completedSites.contains(n) ? "✓ 획득 완료" : "미완료")
-          + "   ·   센서 " + n);
-      TextView toggleSites = button(sitesExpanded ? "지점 접기" : "지점별 달성 보기", false, () -> {});
-      toggleSites.setOnClickListener(v -> {
-        sitesExpanded = !sitesExpanded;
-        details.setVisibility(sitesExpanded ? View.VISIBLE : View.GONE);
-        toggleSites.setText(sitesExpanded ? "지점 접기" : "지점별 달성 보기");
-      });
-      add(first, toggleSites);
-      add(first, details);
-      details.setVisibility(sitesExpanded ? View.VISIBLE : View.GONE);
+      long total = (long) q.firstFood + q.normalFood + q.shadowFood + q.feedbackFood;
+      addQuestSummary(target, total);
+
+      LinearLayout first = questCard(target, "센서별 첫 수집", q.firstFood);
+      questProgress(first, questSiteCount(q) + " · 센서당 🍓 +" + PetRewards.FIRST_SENSOR_DAY_FOOD,
+          q.completedSites.size(), q.sites.size());
+      questAction(first, "센서별 달성 보기", () -> showQuestSites(q));
       repeatQuest(target, "일반지역 수집", q.normal, PetRewards.NORMAL_FIVE_FOOD, q.normalFood);
       repeatQuest(target, "음영지역 수집", q.shadow, PetRewards.SHADOW_FIVE_FOOD, q.shadowFood);
-      LinearLayout feedback = card(target);
-      add(feedback, txt("현장 피드백", 17, ink, true));
-      copy(feedback, "오늘 획득 " + q.feedbackFood + "개");
-      copy(feedback, "근거 1건부터 · 글마다 먹이 " + PetRewards.FEEDBACK_FOOD + "개, 사진 1장이면 "
-          + PetRewards.FEEDBACK_FOOD_WITH_PHOTO + "개 · 하루 상한 없음");
-      add(feedback, button("피드백 작성", false, this::openForm));
-      add(target, button("새로고침", false, this::render));
+      questAction(questCard(target, "현장 피드백", q.feedbackFood), "피드백 작성", this::openForm);
     });
   }
 
-  private void repeatQuest(LinearLayout target, String title, int count, int reward, int earned) {
+  private void addQuestSummary(LinearLayout target, long total) {
+    LinearLayout summary = row();
+    summary.setBackground(shape(QUEST_BLUSH, 20, true));
+    pad(summary, 17, 16);
+    add(target, summary);
+
+    LinearLayout labels = column();
+    weighted(summary, labels);
+    add(labels, txt("오늘 획득한 먹이", 15, primary, true));
+    gap(labels, 5);
+    TextView amount = txt("", 39, ink, true);
+    SpannableString count = new SpannableString(total + "개");
+    count.setSpan(new RelativeSizeSpan(.52f), count.length() - 1, count.length(),
+        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+    amount.setText(count);
+    add(labels, amount);
+    gap(labels, 7);
+    add(labels, txt("매일 00:00 초기화 · 한국시간", 12, muted, false));
+
+    gap(summary, 12);
+    TextView berry = txt("🍓", 30, ink, false);
+    berry.setGravity(Gravity.CENTER);
+    berry.setBackground(shape(WHITE, 31, true));
+    berry.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+    summary.addView(berry, dp(62), dp(62));
+    gap(target, 3);
+  }
+
+  private LinearLayout questCard(LinearLayout target, String title, int earned) {
+    gap(target, 9);
     LinearLayout item = card(target);
-    add(item, txt(title + " · 반복", 17, ink, true));
-    int progress = count % 5;
-    copy(item, "오늘 " + count + "회 수집 · 지급된 먹이 " + earned + "개");
-    if (count >= 5) copy(item, "✓ 오늘 " + (count / 5) + "회차 달성");
-    bar(item, progress, 5);
-    copy(item, "다음 보상까지 " + (5-progress) + "회 · 먹이 +" + reward);
+    LinearLayout line = row();
+    add(item, line);
+    weighted(line, txt(title, 16, ink, true));
+    gap(line, 8);
+    TextView badge = txt("🍓 +" + earned, 12, primary, true);
+    badge.setContentDescription("오늘 획득한 먹이 " + earned + "개");
+    badge.setBackground(shape(QUEST_BLUSH, 16, false));
+    pad(badge, 8, 4);
+    line.addView(badge, -2, -2);
+    return item;
+  }
+
+  private void questProgress(LinearLayout item, String label, int progress, int goal) {
+    gap(item, 8);
+    add(item, txt(label, 13, muted, false));
+    gap(item, 5);
+    bar(item, progress, goal).setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+  }
+
+  private void questAction(LinearLayout item, String title, Runnable action) {
+    gap(item, 9);
+    TextView link = button(title, false, action);
+    link.setTextSize(13);
+    link.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+    link.setBackground(new RippleDrawable(ColorStateList.valueOf(getColor(R.color.cbnu_ripple)),
+        shape(paper, 11, true), null));
+    link.setCompoundDrawablesRelativeWithIntrinsicBounds(0, 0, R.drawable.quest_chevron, 0);
+    add(item, link);
+  }
+
+  private void repeatQuest(LinearLayout target, String title, int count, int reward, int earned) {
+    LinearLayout item = questCard(target, title, earned);
+    int progress = count % COLLECTIONS_PER_REWARD;
+    int remaining = COLLECTIONS_PER_REWARD - progress;
+    questProgress(item, "오늘 " + count + "회 · 다음 보상까지 " + remaining + "회 · 🍓 +" + reward,
+        progress, COLLECTIONS_PER_REWARD);
+  }
+
+  private String questSiteCount(DailyQuests quests) {
+    return quests.completedSites.size() + " / " + quests.sites.size() + "곳 완료";
+  }
+
+  private void showQuestSites(DailyQuests quests) {
+    BottomSheetDialog dialog = new BottomSheetDialog(this, R.style.ThemeOverlay_CET_ResultsSheet);
+    LinearLayout panel = column();
+    panel.setPadding(dp(17), dp(16), dp(17), dp(12));
+    LinearLayout heading = row();
+    add(panel, heading);
+    weighted(heading, txt("센서별 달성", 20, ink, true));
+    heading.addView(button("닫기", false, dialog::dismiss), -2, -2);
+    gap(panel, 6);
+    add(panel, txt(questSiteCount(quests), 13, muted, false));
+    gap(panel, 10);
+
+    NestedScrollView scroll = new NestedScrollView(this);
+    scroll.setBackground(shape(WHITE, 15, true));
+    scroll.setClipToOutline(true);
+    LinearLayout list = column();
+    pad(list, 12, 0);
+    if (quests.sites.isEmpty()) {
+      TextView empty = txt("등록된 센서가 없어요.", 14, muted, false);
+      empty.setMinHeight(dp(48));
+      add(list, empty);
+    }
+    for (int sensor : quests.sites) {
+      if (list.getChildCount() > 0) {
+        View divider = new View(this);
+        divider.setBackgroundColor(lineColor);
+        list.addView(divider, -1, dp(1));
+      }
+      LinearLayout line = row();
+      line.setMinimumHeight(dp(47));
+      weighted(line, txt("센서 " + sensor, 14, ink, true));
+      boolean done = quests.completedSites.contains(sensor);
+      TextView status = txt(done ? "✓ 완료" : "미완료", 12, done ? primary : muted, true);
+      if (done) {
+        status.setBackground(shape(QUEST_BLUSH, 16, false));
+        status.setContentDescription("완료");
+      }
+      pad(status, 8, 4);
+      line.addView(status, -2, -2);
+      add(list, line);
+    }
+    scroll.addView(list);
+    add(panel, scroll);
+    dialog.setContentView(panel);
+    BottomSheetBehavior<?> behavior = dialog.getBehavior();
+    behavior.setMaxHeight(Math.round(getWindow().getDecorView().getHeight() * .85f));
+    behavior.setSkipCollapsed(true);
+    behavior.setState(BottomSheetBehavior.STATE_EXPANDED);
+    dialog.show();
   }
 
   void ranking() {
