@@ -6,7 +6,6 @@ import android.content.*;
 import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
 import android.graphics.drawable.Drawable;
-import android.graphics.drawable.RippleDrawable;
 import android.location.*;
 import android.os.*;
 import android.view.*;
@@ -95,6 +94,7 @@ public final class MainActivity extends FieldPages
   public void onCreate(Bundle state) {
     super.onCreate(state);
     SystemBars.hideStatusBar(getWindow());
+    SystemBars.padForDisplay(findViewById(android.R.id.content), false);
     if (Build.VERSION.SDK_INT >= 33) {
       getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
           android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::onBackPressed);
@@ -575,7 +575,7 @@ public final class MainActivity extends FieldPages
                                        Runnable action) {
     TextView item = button(label, selected, action);
     item.setCompoundDrawablesWithIntrinsicBounds(0, icon, 0, 0);
-    item.setCompoundDrawableTintList(android.content.res.ColorStateList.valueOf(selected ? WHITE : primary));
+    item.setCompoundDrawableTintList(ColorStateList.valueOf(selected ? WHITE : primary));
     item.setCompoundDrawablePadding(dp(2));
     item.setSelected(selected);
     androidx.core.view.ViewCompat.setStateDescription(item, selected ? "현재 화면" : null);
@@ -644,8 +644,7 @@ public final class MainActivity extends FieldPages
     item.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
     item.setTextSize(14);
     pad(item, 10, 5);
-    item.setBackground(new RippleDrawable(ColorStateList.valueOf(getColor(R.color.cbnu_ripple)),
-        shape(WHITE, 11, outlined), null));
+    ActionButtonStyle.apply(item, outlined ? ActionButtonStyle.Tone.ROSE : ActionButtonStyle.Tone.OUTLINE, 11);
     item.setCompoundDrawablesRelativeWithIntrinsicBounds(icon, 0, 0, 0);
     item.setCompoundDrawablePadding(dp(9));
     add(panel, item);
@@ -784,7 +783,7 @@ public final class MainActivity extends FieldPages
     LinearLayout content = column();
     fillSensorDetails(content, environment, marker);
     AlertDialog dialog = sensorDialog("센서 상세 보기", content);
-    dialog.show();
+    ActionButtonStyle.show(dialog);
     if (!preview()) {
       store.db.getSiteEnvironment(environment.sensorNo, result -> {
         if (!isFinishing() && !isDestroyed() && dialog.isShowing() && result.ok) {
@@ -955,11 +954,11 @@ public final class MainActivity extends FieldPages
           !shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_COARSE_LOCATION) &&
           !shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_FINE_LOCATION);
       if (blocked) {
-        new AlertDialog.Builder(this).setMessage("앱 설정에서 위치 권한을 허용해 주세요.")
+        ActionButtonStyle.show(new AlertDialog.Builder(this).setMessage("앱 설정에서 위치 권한을 허용해 주세요.")
             .setPositiveButton("앱 설정", (d, w) -> startActivity(new Intent(
                 android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                 android.net.Uri.parse("package:" + getPackageName()))))
-            .setNegativeButton("닫기", null).show();
+            .setNegativeButton("닫기", null).create());
       } else {
         store.device.edit().putBoolean("askedLocation", true).apply();
         requestPermissions(new String[]{Manifest.permission.ACCESS_COARSE_LOCATION,
@@ -1351,14 +1350,14 @@ public final class MainActivity extends FieldPages
       toggle(f, "스캔 권한 허용", "blePerm", true, true);
       toggle(f, "유효 신호 없음", "silent", false, true);
       copy(f, "모의 수신 상태를 바꾸면 진행 중인 수집이 중지돼요.");
-      add(f, button("테스트 기록 초기화", false, () -> new AlertDialog.Builder(this)
+      add(f, button("테스트 기록 초기화", false, () -> ActionButtonStyle.show(new AlertDialog.Builder(this)
           .setMessage("이 기기의 테스트 글, 지급 내역, 수신 예시를 지울까요?")
           .setNegativeButton("취소", null).setPositiveButton("초기화", (dialog, item) -> {
             stopScan(); scan.reset(); store.review.prefs.edit().clear().apply();
             promptSensor = 0;
             store.device.edit().putInt("reviewOffset", 0).apply();
             openHome();
-          }).show()));
+          }).create())));
       add(body, button("테스트 모드 종료", true, this::finish));
       return;
     }

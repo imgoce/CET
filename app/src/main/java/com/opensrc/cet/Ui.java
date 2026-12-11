@@ -105,12 +105,11 @@ class Ui extends Activity {
       item.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
       if (Objects.equals(selected, choice)) {
         item.setSelected(true);
-        item.setBackground(new RippleDrawable(ColorStateList.valueOf(getColor(R.color.cbnu_ripple)),
-            shape(0xfff8e8ef, 14, true), null));
+        ActionButtonStyle.apply(item, ActionButtonStyle.Tone.ROSE, 14);
       }
       add(content, item);
     }
-    dialog.show();
+    ActionButtonStyle.show(dialog);
   }
 
   TextView txt(String s, int sp, int color, boolean bold) {
@@ -157,11 +156,7 @@ class Ui extends Activity {
     v.setGravity(Gravity.CENTER);
     pad(v, 12, 7);
     v.setMinHeight(dp(48));
-    v.setBackground(
-        new RippleDrawable(
-            ColorStateList.valueOf(getColor(R.color.cbnu_ripple)),
-            shape(filled ? primary : WHITE, 14, !filled),
-            null));
+    ActionButtonStyle.apply(v, filled ? ActionButtonStyle.Tone.PRIMARY : ActionButtonStyle.Tone.OUTLINE, 14);
     v.setFocusable(true);
     v.setOnClickListener(x -> click.run());
     return v;

@@ -9,6 +9,8 @@ import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 
 public final class SystemBars {
+  private static final int TOP_GAP_DP = 6;
+
   private SystemBars() {}
 
   public static void hideStatusBar(Window window) {
@@ -17,6 +19,40 @@ public final class SystemBars {
     controller.setSystemBarsBehavior(
         WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
     controller.hide(WindowInsetsCompat.Type.statusBars());
+  }
+
+  /** Leaves room for the camera and the status bar even while the bar is hidden. */
+  public static void padForDisplay(View view, boolean includeNavigation) {
+    int left = view.getPaddingLeft();
+    int top = view.getPaddingTop();
+    int right = view.getPaddingRight();
+    int bottom = view.getPaddingBottom();
+    int gap = topGap(view);
+    ViewCompat.setOnApplyWindowInsetsListener(view, (v, insets) -> {
+      Insets safe = displayInsets(insets);
+      if (includeNavigation) {
+        safe = Insets.max(safe, insets.getInsets(WindowInsetsCompat.Type.navigationBars()));
+      }
+      v.setPadding(left + safe.left, top + safe.top + gap, right + safe.right, bottom + safe.bottom);
+      return insets.inset(safe.left, safe.top, safe.right, safe.bottom);
+    });
+    ViewCompat.requestApplyInsets(view);
+  }
+
+  public static int heightBelowCamera(Window window) {
+    View decor = window.getDecorView();
+    WindowInsetsCompat insets = ViewCompat.getRootWindowInsets(decor);
+    int safeTop = insets != null ? displayInsets(insets).top : 0;
+    return Math.max(1, decor.getHeight() - safeTop - topGap(decor));
+  }
+
+  private static Insets displayInsets(WindowInsetsCompat insets) {
+    return insets.getInsetsIgnoringVisibility(
+        WindowInsetsCompat.Type.displayCutout() | WindowInsetsCompat.Type.statusBars());
+  }
+
+  private static int topGap(View view) {
+    return Math.round(TOP_GAP_DP * view.getResources().getDisplayMetrics().density);
   }
 
   /**

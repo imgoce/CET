@@ -2,6 +2,7 @@ package com.opensrc.cet.results;
 
 import android.content.Context;
 import android.content.Intent;
+import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.os.Handler;
@@ -10,17 +11,17 @@ import android.util.TypedValue;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import androidx.activity.EdgeToEdge;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
-import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
-import androidx.core.view.WindowInsetsCompat;
 
 import com.google.android.material.materialswitch.MaterialSwitch;
+import com.opensrc.cet.ActionButtonStyle;
 import com.opensrc.cet.AppServices;
 import com.opensrc.cet.R;
 import com.opensrc.cet.SystemBars;
@@ -91,14 +92,11 @@ public class SiteResultsActivity extends AppCompatActivity {
         EdgeToEdge.enable(this);
         setContentView(R.layout.activity_site_results);
         SystemBars.hideStatusBar(getWindow());
-        View root = findViewById(R.id.results_root);
-        ViewCompat.setOnApplyWindowInsetsListener(root, (v, insets) -> {
-            Insets bars = insets.getInsets(WindowInsetsCompat.Type.systemBars());
-            v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
-            return insets;
-        });
+        SystemBars.padForDisplay(findViewById(R.id.results_root), true);
 
-        findViewById(R.id.results_back).setOnClickListener(v -> finish());
+        View back = findViewById(R.id.results_back);
+        ActionButtonStyle.apply(back, ActionButtonStyle.Tone.OUTLINE, 14);
+        back.setOnClickListener(v -> finish());
         periodText = findViewById(R.id.results_period);
         candidatesSwitch = findViewById(R.id.results_candidates_only);
         progress = findViewById(R.id.results_progress);
@@ -106,7 +104,12 @@ public class SiteResultsActivity extends AppCompatActivity {
         errorText = findViewById(R.id.results_error_text);
         emptyText = findViewById(R.id.results_empty);
         list = findViewById(R.id.results_list);
-        findViewById(R.id.results_retry).setOnClickListener(v -> load());
+        Button retry = findViewById(R.id.results_retry);
+        retry.setTextColor(Color.WHITE);
+        retry.setBackgroundTintList(null);
+        retry.setStateListAnimator(null);
+        ActionButtonStyle.apply(retry, ActionButtonStyle.Tone.PRIMARY, 14);
+        retry.setOnClickListener(v -> load());
 
         if (savedInstanceState != null) {
             candidatesOnly = savedInstanceState.getBoolean(STATE_CANDIDATES_ONLY);
@@ -228,7 +231,11 @@ public class SiteResultsActivity extends AppCompatActivity {
             if (!expandedSensors.remove(group.sensorNo)) expandedSensors.add(group.sensorNo);
             updateSiteExpansion(inflater, group, rows, header, arrow);
         });
-        card.findViewById(R.id.site_detail_action).setOnClickListener(v -> openDetail(group.sensorNo));
+        View detail = card.findViewById(R.id.site_detail_action);
+        ActionButtonStyle.apply(detail, ActionButtonStyle.Tone.OUTLINE, 12);
+        detail.setPaddingRelative(dp(this, 8), detail.getPaddingTop(), detail.getPaddingEnd(),
+                detail.getPaddingBottom());
+        detail.setOnClickListener(v -> openDetail(group.sensorNo));
         return card;
     }
 

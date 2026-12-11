@@ -4,8 +4,6 @@ import android.app.*;
 import android.content.res.ColorStateList;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.RippleDrawable;
-import android.graphics.drawable.StateListDrawable;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
@@ -588,8 +586,7 @@ abstract class FieldPages extends Ui {
     LinearLayout tile = column();
     pad(tile, 5, 5);
     tile.setGravity(Gravity.CENTER_HORIZONTAL);
-    tile.setBackground(new RippleDrawable(ColorStateList.valueOf(getColor(R.color.cbnu_ripple)),
-        shape(equipped ? 0xfff1eaf9 : WHITE, 12, true), null));
+    ActionButtonStyle.apply(tile, equipped ? ActionButtonStyle.Tone.LAVENDER : ActionButtonStyle.Tone.OUTLINE, 12);
     tile.setFocusable(true);
     tile.setContentDescription(FieldStore.costumeName(code) + " · "
         + (equipped ? "착용 중" : owned ? "보유" : "미보유") + (owned ? " · " + stars + "성" : ""));
@@ -678,11 +675,7 @@ abstract class FieldPages extends Ui {
       choice.setSingleLine();
       choice.setTextSize(15);
       pad(choice, 2, 4);
-      StateListDrawable colors = new StateListDrawable();
-      colors.addState(new int[] {android.R.attr.state_selected}, shape(primary, 12, false));
-      colors.addState(new int[0], shape(WHITE, 12, true));
-      choice.setBackground(new RippleDrawable(ColorStateList.valueOf(getColor(R.color.cbnu_ripple)),
-          colors, null));
+      ActionButtonStyle.applySelection(choice, 12);
       choice.setTextColor(new ColorStateList(
           new int[][] {new int[] {android.R.attr.state_selected}, new int[0]},
           new int[] {WHITE, primary}));
@@ -1013,8 +1006,7 @@ abstract class FieldPages extends Ui {
     if (dismissLabel != null) {
       TextView later = button(dismissLabel, false, dialog::dismiss);
       later.setTextColor(WHITE);
-      later.setBackground(new RippleDrawable(ColorStateList.valueOf(0x26ffffff),
-          shape(background, 14, false), null));
+      ActionButtonStyle.apply(later, ActionButtonStyle.Tone.DARK, 14);
       actions.addView(later, -2, -2);
       gap(actions, 8);
     }
@@ -1049,8 +1041,7 @@ abstract class FieldPages extends Ui {
     LinearLayout toolbar = findViewById(R.id.toolbar);
     TextView refresh = button("새로고침", false, this::render);
     refresh.setTextSize(13);
-    refresh.setBackground(new RippleDrawable(ColorStateList.valueOf(getColor(R.color.cbnu_ripple)),
-        shape(paper, 12, false), null));
+    ActionButtonStyle.apply(refresh, ActionButtonStyle.Tone.OUTLINE, 12);
     refresh.setEnabled(false);
     toolbar.addView(refresh, -2, -2);
     store.db.getDailyQuests(store.id, result -> {
@@ -1130,8 +1121,7 @@ abstract class FieldPages extends Ui {
     TextView link = button(title, false, action);
     link.setTextSize(13);
     link.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-    link.setBackground(new RippleDrawable(ColorStateList.valueOf(getColor(R.color.cbnu_ripple)),
-        shape(paper, 11, true), null));
+    ActionButtonStyle.apply(link, ActionButtonStyle.Tone.OUTLINE, 11);
     link.setCompoundDrawablesRelativeWithIntrinsicBounds(0, 0, R.drawable.quest_chevron, 0);
     add(item, link);
   }
@@ -1193,7 +1183,8 @@ abstract class FieldPages extends Ui {
     add(panel, scroll);
     dialog.setContentView(panel);
     BottomSheetBehavior<?> behavior = dialog.getBehavior();
-    behavior.setMaxHeight(Math.round(getWindow().getDecorView().getHeight() * .85f));
+    int preferredHeight = Math.round(getWindow().getDecorView().getHeight() * .85f);
+    behavior.setMaxHeight(Math.min(preferredHeight, SystemBars.heightBelowCamera(getWindow())));
     behavior.setSkipCollapsed(true);
     behavior.setState(BottomSheetBehavior.STATE_EXPANDED);
     dialog.show();
@@ -1302,8 +1293,7 @@ abstract class FieldPages extends Ui {
           com.opensrc.cet.results.SiteResultsActivity.createIntent(this, boardSensor == 0 ? null : boardSensor)));
       results.setTextSize(12);
       pad(results, 7, 4);
-      results.setBackground(new RippleDrawable(ColorStateList.valueOf(getColor(R.color.cbnu_ripple)),
-          shape(paper, 12, false), null));
+      ActionButtonStyle.apply(results, ActionButtonStyle.Tone.OUTLINE, 12);
       toolbar.addView(results, -2, -2);
     }
 
@@ -1533,7 +1523,7 @@ abstract class FieldPages extends Ui {
         });
       });
     }
-    dialog.show();
+    ActionButtonStyle.show(dialog);
   }
 
   private void addPostCondition(LinearLayout conditions, String label, String value) {
@@ -1561,8 +1551,8 @@ abstract class FieldPages extends Ui {
     pad(box, dp(16), dp(12));
     add(box, status);
     box.addView(image, -1, -2);
-    AlertDialog dialog = new AlertDialog.Builder(this).setTitle("현장 사진").setView(box)
-        .setPositiveButton("닫기", null).show();
+    AlertDialog dialog = ActionButtonStyle.show(new AlertDialog.Builder(this).setTitle("현장 사진").setView(box)
+        .setPositiveButton("닫기", null).create());
     PHOTO_IO.execute(() -> {
       android.graphics.Bitmap bitmap = null;
       String problem = null;
@@ -1928,9 +1918,10 @@ abstract class FieldPages extends Ui {
             String food = result.awardedFood > 0
                 ? "지급된 먹이 " + result.awardedFood + "개" + (key != null ? " · 사진 1장 첨부" : "")
                 : "이번 글에는 먹이가 지급되지 않았어요.";
-            new AlertDialog.Builder(this).setTitle(result.replayed ? "이미 등록된 의견이에요" : "의견을 등록했어요")
+            ActionButtonStyle.show(new AlertDialog.Builder(this)
+                .setTitle(result.replayed ? "이미 등록된 의견이에요" : "의견을 등록했어요")
                 .setMessage(food + "\n최근 14일 의견 " + result.responseBefore + "건 → " + result.responseAfter + "건")
-                .setPositiveButton("확인", null).show();
+                .setPositiveButton("확인", null).create());
           });
         };
         if (d.photo == null) { send.accept(null); return; }
@@ -1975,8 +1966,8 @@ abstract class FieldPages extends Ui {
       boardHour = formHour;
       resetDraft();
       openBoard();
-      new AlertDialog.Builder(this).setTitle("테스트 피드백 결과").setMessage(result)
-          .setPositiveButton("게시판 확인", null).show();
+      ActionButtonStyle.show(new AlertDialog.Builder(this).setTitle("테스트 피드백 결과").setMessage(result)
+          .setPositiveButton("게시판 확인", null).create());
     };
     TextView submitButton = button("피드백 제출", true, () -> submit[0].run());
     submitButton.setId(R.id.feedback_submit);

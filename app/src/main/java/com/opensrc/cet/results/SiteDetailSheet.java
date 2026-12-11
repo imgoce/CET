@@ -12,7 +12,9 @@ import android.widget.TextView;
 
 import com.google.android.material.bottomsheet.BottomSheetBehavior;
 import com.google.android.material.bottomsheet.BottomSheetDialog;
+import com.opensrc.cet.ActionButtonStyle;
 import com.opensrc.cet.R;
+import com.opensrc.cet.SystemBars;
 import com.opensrc.cet.analysis.SiteAggregator.SiteSlot;
 import com.opensrc.cet.data.Issue;
 
@@ -27,19 +29,23 @@ final class SiteDetailSheet {
     private SiteDetailSheet() {
     }
 
-    static BottomSheetDialog show(Context context, SiteResults.SiteGroup group, LocalDate asOfDate) {
-        BottomSheetDialog dialog = new BottomSheetDialog(context);
-        View view = LayoutInflater.from(context).inflate(R.layout.sheet_site_detail, null, false);
+    static BottomSheetDialog show(SiteResultsActivity activity, SiteResults.SiteGroup group, LocalDate asOfDate) {
+        BottomSheetDialog dialog = new BottomSheetDialog(activity);
+        View view = LayoutInflater.from(activity).inflate(R.layout.sheet_site_detail, null, false);
 
         ((TextView) view.findViewById(R.id.detail_title)).setText(SiteResultsActivity.siteTitle(group.sensorNo));
         ((TextView) view.findViewById(R.id.detail_period)).setText(ResultText.period(asOfDate));
-        view.findViewById(R.id.detail_close).setOnClickListener(v -> dialog.dismiss());
-        fillTable(context, view.findViewById(R.id.detail_table), group);
+        View close = view.findViewById(R.id.detail_close);
+        ActionButtonStyle.apply(close, ActionButtonStyle.Tone.OUTLINE, 14);
+        close.setOnClickListener(v -> dialog.dismiss());
+        fillTable(activity, view.findViewById(R.id.detail_table), group);
         ((SlotChartView) view.findViewById(R.id.detail_chart)).setModel(SlotChartModel.of(group.slots));
 
         dialog.setContentView(view);
-        dialog.getBehavior().setState(BottomSheetBehavior.STATE_EXPANDED);
-        dialog.getBehavior().setSkipCollapsed(true);
+        BottomSheetBehavior<?> behavior = dialog.getBehavior();
+        behavior.setMaxHeight(SystemBars.heightBelowCamera(activity.getWindow()));
+        behavior.setState(BottomSheetBehavior.STATE_EXPANDED);
+        behavior.setSkipCollapsed(true);
         dialog.show();
         return dialog;
     }

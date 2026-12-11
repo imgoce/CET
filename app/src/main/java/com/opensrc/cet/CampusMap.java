@@ -74,8 +74,8 @@ final class CampusMap {
     String details = "지도 데이터 © OpenStreetMap contributors\nOpen Database License (ODbL) 1.0\n"
         + "https://www.openstreetmap.org/copyright\nhttps://opendatacommons.org/licenses/odbl/1-0/\n\n"
         + "개신캠퍼스와 주변 구역의 건물·보행로·지명을 앱에 저장했습니다.\n지도 엔진: MapLibre Native.";
-    new AlertDialog.Builder(context).setTitle("오프라인 지도 정보").setMessage(details)
-        .setPositiveButton("닫기", null).show();
+    ActionButtonStyle.show(new AlertDialog.Builder(context).setTitle("오프라인 지도 정보").setMessage(details)
+        .setPositiveButton("닫기", null).create());
   }
 
   private int dp(float value) { return Math.round(value * density); }
