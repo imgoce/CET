@@ -225,10 +225,16 @@ final class FieldStore {
       return;
     }
     UUID asked = id;
+    long epoch = stateEpoch;
     db.getUserState(
         asked,
         r -> {
           if (!asked.equals(id)) return;
+          if (r.ok && epoch != stateEpoch) {
+            // 조회 중에 더 최신 변경 결과가 화면에 적용됐다. 이 응답은 그보다 오래됐을 수 있어 다시 읽는다
+            refreshUser(done);
+            return;
+          }
           if (r.ok) {
             signedIn(r.data);
             done.run(null);
@@ -260,6 +266,7 @@ final class FieldStore {
       return;
     }
     account.edit().putString("quotaDate", today().toString()).apply();
+    stateEpoch++;
     UserState u = user;
     PetState p = u.pet;
     PetState updated = new PetState(p.level, p.progress, result.foodBalance, p.stage,
@@ -271,7 +278,31 @@ final class FieldStore {
     refreshUser(error -> onChange.run());
   }
 
+  /**
+   * 화면에 적용한 서버 상태의 세대. 변경 응답을 적용할 때마다 올린다.
+   * 그 전에 보낸 getUserState 응답이 늦게 와서 더 최신 잔액·펫을 덮어쓰지 않게 한다.
+   */
+  private long stateEpoch;
+
+  /**
+   * 먹이·뽑기·착용 성공 응답을 반영한다. 같은 requestId 의 재전송 응답(replayed)은 최초 처리 당시의
+   * pet 이라 현재 잔액보다 오래됐을 수 있으므로 적용하지 않고 서버의 현재 상태를 다시 읽는다 (§14 재시도 규약).
+   * 계정을 바꾼 뒤 도착한 응답은 then 을 부르지 않는다.
+   */
+  private void applyPetResult(UUID who, PetState pet, boolean replayed, Runnable then) {
+    if (!who.equals(id)) return;
+    if (!replayed) {
+      setPet(pet);
+      then.run();
+      return;
+    }
+    refreshUser(error -> {
+      if (who.equals(id)) then.run();
+    });
+  }
+
   private void setPet(PetState pet) {
+    stateEpoch++;
     UserState u = state();
     user =
         new UserState(
@@ -344,19 +375,22 @@ final class FieldStore {
         request,
         r -> {
           if (!who.equals(id)) return;
-          feedSending = false;
           boolean retry = !r.ok && r.error != null && r.error.retryable;
           if (!retry) feedQueue.remove(request);
           if (!r.ok && !retry) feedQueue.clear(); // 먹이 부족 등: 뒤에 쌓인 탭도 처리할 수 없다
           saveFeedQueue();
           if (!r.ok) {
+            feedSending = false;
             done.run(null, message(r.error));
             return;
           }
-          setPet(r.data.pet);
           HungerReminder.recordFeeding(context, who.toString(), System.currentTimeMillis());
-          done.run(r.data, null);
-          pumpFeeds(done);
+          // 다음 탭은 이 결과(재전송이면 최신 상태 재조회)를 반영한 뒤 보낸다
+          applyPetResult(who, r.data.pet, r.data.replayed, () -> {
+            feedSending = false;
+            done.run(r.data, null);
+            pumpFeeds(done);
+          });
         });
   }
 
@@ -398,8 +432,7 @@ final class FieldStore {
         done.run(null, message(r.error));
         return;
       }
-      setPet(r.data.pet);
-      done.run(r.data.drops, null);
+      applyPetResult(who, r.data.pet, r.data.replayed, () -> done.run(r.data.drops, null));
     };
     if (bundle) db.drawCostumeBundle(who, request, callback);
     else db.drawCostume(who, request, callback);
@@ -444,8 +477,7 @@ final class FieldStore {
             done.run(message(r.error));
             return;
           }
-          setPet(r.data.pet);
-          done.run(null);
+          applyPetResult(who, r.data.pet, r.data.replayed, () -> done.run(null));
         });
   }
 
