@@ -129,7 +129,7 @@ final class ReviewField {
     for (Issue issue : issues) names.add(issue.name());
     prefs.edit().putStringSet(k + ".issues", names).putString(k, text).putBoolean(k + ".uncomfortable", uncomfortable)
         .putInt("daily", prefs.getInt("daily", 0) + award).apply();
-    return "테스트 지급 " + award + "개 · 응답 " + before + " → " + (before + 1) + "건";
+    return "응답 " + before + " → " + (before + 1) + "건";
   }
 
   SiteAggregator.SiteSlot<Issue> summary(int sensor, int hour, List<Post> posts) {

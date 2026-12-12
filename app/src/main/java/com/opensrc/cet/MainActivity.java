@@ -228,6 +228,7 @@ public final class MainActivity extends FieldPages
   /** 선택 지점 환경값이나 펫 상태가 서버에서 도착했을 때 */
   private void onStoreChanged() {
     if (isFinishing() || isDestroyed()) return;
+    updateHeaderFood();
     if ("home".equals(screen)) {
       if (map != null) {
         PetState pet = store.state().pet;
@@ -596,6 +597,7 @@ public final class MainActivity extends FieldPages
 
   private void bindAppHeader() {
     findViewById(R.id.app_header).setVisibility(View.VISIBLE);
+    updateHeaderFood();
     LinearLayout title = findViewById(R.id.app_header_title);
     eyebrow(title, "충북대학교", getColor(R.color.cbnu_header_caption));
     gap(title, 2);
@@ -1060,21 +1062,6 @@ public final class MainActivity extends FieldPages
       @Override public List<MapMarker> sites() { return store.markers(); }
       @Override public void observed(Measurement m) { store.observed(m); }
       @Override public void credited(CollectionResult result) {
-        if (!result.replayed && !result.grants.isEmpty()) {
-          List<String> rewards = new ArrayList<>();
-          for (Grant g : result.grants) {
-            String why;
-            switch (g.reason) {
-              case FIRST_SENSOR_DAY: why = "오늘의 첫 수집"; break;
-              case SHADOW_FIVE: why = "음영지역 5회 수집"; break;
-              default: why = "일반지역 5회 수집";
-            }
-            rewards.add(why + " · 먹이 +" + g.food);
-          }
-          rewardMessage = String.join("\n", rewards);
-          toast(rewardMessage);
-          if ("pet".equals(screen)) render();
-        }
         store.applyCollection(result);
         if ("daily".equals(screen)) render();
         onStoreChanged();
@@ -1378,7 +1365,6 @@ public final class MainActivity extends FieldPages
             false,
             () -> {
               stopScan();
-              rewardMessage = null;
               invitation = null;
               store.logout();
               history.clear();

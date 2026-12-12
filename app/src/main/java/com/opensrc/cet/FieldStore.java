@@ -351,6 +351,10 @@ final class FieldStore {
     return feedQueue.size();
   }
 
+  long availableFood() {
+    return Math.max(0, state().pet.foodBalance - (review == null ? pendingFeeds() : 0));
+  }
+
   /** 탭 한 번 = 새 요청 하나 */
   void feed(Fed done) {
     loadFeedQueue();

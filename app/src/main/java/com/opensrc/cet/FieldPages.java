@@ -32,7 +32,6 @@ import java.util.*;
 
 abstract class FieldPages extends Ui {
   FieldStore store;
-  String rewardMessage;
   LinearLayout body;
   String screen;
   int boardSensor, boardHour = NO_SLOT;
@@ -203,28 +202,17 @@ abstract class FieldPages extends Ui {
     for (int i = 0; i < group.getChildCount(); i++) group.getChildAt(i).setEnabled(enabled);
   }
 
-  /** 서버 요청 결과로 화면을 다시 그리고, 실패면 이유를, 성공이면 message 를 띄운다 */
-  FieldStore.Done after(String message) {
-    return error -> {
-      if (isFinishing()) return;
-      render();
-      if (error != null) toast(error);
-      else if (message != null) toast(message);
-    };
+  void updateHeaderFood() {
+    TextView balance = findViewById(R.id.header_food_balance);
+    if (balance == null || !store.loaded()) return;
+    long amount = store.availableFood();
+    balance.setText("🍓 " + amount);
+    balance.setContentDescription("보유 먹이 " + amount + "개");
   }
 
   void pet() {
     page("내 펫");
     petRefreshDeferred = false;
-    if (rewardMessage != null) {
-      TextView reward = txt(rewardMessage, 16, primary, true);
-      add(body, reward);
-      String shown = rewardMessage;
-      reward.postDelayed(() -> {
-        reward.setVisibility(View.GONE);
-        if (Objects.equals(shown, rewardMessage)) rewardMessage = null;
-      }, 2000);
-    }
     if (store.offline) copy(body, "오프라인 · " + store.cachedTime());
     UserState u = store.state();
     PetState p = u.pet;
@@ -278,7 +266,7 @@ abstract class FieldPages extends Ui {
 
   private void updatePetGrowth(PetState pet) {
     int pending = preview() ? 0 : store.pendingFeeds();
-    long available = Math.max(0, pet.foodBalance - pending);
+    long available = store.availableFood();
     petLevel.setText("Lv." + pet.level);
     if (displayedPetLevel != pet.level) {
       petScene.removeAllViews();
@@ -299,6 +287,7 @@ abstract class FieldPages extends Ui {
     if (preview() || !"pet".equals(screen) || hasGrowthNotice()
         || store.state().pet.foodBalance <= store.pendingFeeds()) return false;
     store.feed(this::onFed);
+    updateHeaderFood();
     updatePetGrowth(store.state().pet);
     return true;
   }
@@ -375,6 +364,7 @@ abstract class FieldPages extends Ui {
   /** A growth event ends the current press before the notice is shown. */
   void onFed(FeedResult result, String error) {
     if (isFinishing() || isDestroyed()) return;
+    updateHeaderFood();
     if (error != null) {
       stopFeedRepeat();
       toast(error);
@@ -785,7 +775,6 @@ abstract class FieldPages extends Ui {
       render();
       ScrollView updated = (ScrollView) body.getParent();
       updated.post(() -> updated.scrollTo(0, position));
-      toast(remove ? "스킨 착용을 해제했어요." : "스킨을 착용했어요.");
     });
   }
 
@@ -950,6 +939,7 @@ abstract class FieldPages extends Ui {
 
   private void onOutfitDrawn(List<DrawResult.Drop> drops, String problem) {
     if (isFinishing() || isDestroyed()) return;
+    updateHeaderFood();
     if (problem != null) {
       drawingOutfit = false;
       if (viewingDraw()) {
@@ -1005,7 +995,11 @@ abstract class FieldPages extends Ui {
     boolean worn = drop.costume.equals(store.state().pet.equippedCostume);
     showDrawDialog(panel, getDrawable(R.drawable.draw_reward_panel),
         worn ? "확인" : "지금 착용", worn ? null : "나중에",
-        worn ? null : () -> store.equip(drop.costume, after("스킨을 착용했어요.")));
+        worn ? null : () -> store.equip(drop.costume, error -> {
+          if (isFinishing() || isDestroyed()) return;
+          render();
+          if (error != null) toast(error);
+        }));
   }
 
   private void showBundleDrops(List<DrawResult.Drop> drops) {
@@ -1113,12 +1107,19 @@ abstract class FieldPages extends Ui {
       addQuestSummary(target, total);
 
       LinearLayout first = questCard(target, "센서별 첫 수집", q.firstFood);
-      questProgress(first, questSiteCount(q) + " · 센서당 🍓 +" + PetRewards.FIRST_SENSOR_DAY_FOOD,
+      int remainingFood = (q.sites.size() - q.completedSites.size()) * PetRewards.FIRST_SENSOR_DAY_FOOD;
+      questProgress(first, questSiteCount(q) + " · 센서당 🍓 " + PetRewards.FIRST_SENSOR_DAY_FOOD
+              + "개\n" + (remainingFood == 0 ? "오늘 첫 수집 완료" : "오늘 " + remainingFood + "개 더 획득 가능"),
           q.completedSites.size(), q.sites.size());
       questAction(first, "센서별 달성 보기", () -> showQuestSites(q));
       repeatQuest(target, "일반지역 수집", q.normal, PetRewards.NORMAL_FIVE_FOOD, q.normalFood);
       repeatQuest(target, "음영지역 수집", q.shadow, PetRewards.SHADOW_FIVE_FOOD, q.shadowFood);
-      questAction(questCard(target, "현장 피드백", q.feedbackFood), "피드백 작성", this::openForm);
+      LinearLayout feedback = questCard(target, "현장 피드백", q.feedbackFood);
+      gap(feedback, 8);
+      add(feedback, txt("글당 🍓 " + PetRewards.FEEDBACK_FOOD + "개 · 사진 첨부 시 총 "
+          + PetRewards.FEEDBACK_FOOD_WITH_PHOTO + "개", 13, muted, false));
+      add(feedback, txt("오늘 수집한 센서·시간대마다 한 글씩 제출할 수 있어요.", 13, muted, false));
+      questAction(feedback, "피드백 작성", this::openForm);
     });
   }
 
@@ -1157,7 +1158,7 @@ abstract class FieldPages extends Ui {
     add(item, line);
     weighted(line, txt(title, 16, ink, true));
     gap(line, 8);
-    TextView badge = txt("🍓 +" + earned, 12, primary, true);
+    TextView badge = txt("오늘 획득 " + earned + "개", 12, primary, true);
     badge.setContentDescription("오늘 획득한 먹이 " + earned + "개");
     badge.setBackground(shape(QUEST_BLUSH, 16, false));
     pad(badge, 8, 4);
@@ -1186,7 +1187,8 @@ abstract class FieldPages extends Ui {
     LinearLayout item = questCard(target, title, earned);
     int progress = count % COLLECTIONS_PER_REWARD;
     int remaining = COLLECTIONS_PER_REWARD - progress;
-    questProgress(item, "오늘 " + count + "회 · 다음 보상까지 " + remaining + "회 · 🍓 +" + reward,
+    questProgress(item, COLLECTIONS_PER_REWARD + "회마다 🍓 " + reward + "개 · 오늘 " + count
+            + "회\n" + remaining + "회 더 수집하면 " + reward + "개",
         progress, COLLECTIONS_PER_REWARD);
   }
 
@@ -1988,6 +1990,9 @@ abstract class FieldPages extends Ui {
           FeedbackInput input = new FeedbackInput(d.feedbackId, store.id, formSensor, date, formHour,
               FeltTemp.values()[a], FeltHumidity.values()[b], selected, note, key);
           store.db.submitFeedback(input, r -> {
+            if (r.ok && input.userId.equals(store.id)) {
+              store.refreshUser(error -> updateHeaderFood());
+            }
             if (!current(target)) return;
             msg.setTag(false);
             if (!r.ok) {
@@ -2000,14 +2005,11 @@ abstract class FieldPages extends Ui {
             boardSensor = result.sensorNo;
             boardHour = result.slotStartHour;
             boardIssue = null;
-            store.refreshUser(error -> {});
             openBoard();
-            String food = result.awardedFood > 0
-                ? "지급된 먹이 " + result.awardedFood + "개" + (key != null ? " · 사진 1장 첨부" : "")
-                : "이번 글에는 먹이가 지급되지 않았어요.";
             ActionButtonStyle.show(new AlertDialog.Builder(this)
                 .setTitle(result.replayed ? "이미 등록된 의견이에요" : "의견을 등록했어요")
-                .setMessage(food + "\n최근 14일 의견 " + result.responseBefore + "건 → " + result.responseAfter + "건")
+                .setMessage((key != null ? "사진 1장 첨부\n" : "") + "최근 14일 의견 "
+                    + result.responseBefore + "건 → " + result.responseAfter + "건")
                 .setPositiveButton("확인", null).create());
           });
         };
