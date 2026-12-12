@@ -41,6 +41,7 @@ final class FieldStore {
 
   final SharedPreferences device;
   final ReviewField review;
+  MapFoodNotice mapFoodNotice = new MapFoodNotice();
   private final Context context;
   final TeamDb db;
   private final SensorMapRepository sensors;
@@ -206,6 +207,7 @@ final class FieldStore {
   }
 
   void logout() {
+    mapFoodNotice = new MapFoodNotice();
     device.edit().remove("active").remove("activeName").apply();
     id = null;
     nickname = null;

@@ -35,7 +35,7 @@ final class CampusMap {
   private LatLng fix;
   private boolean following, started, resumed, closed;
 
-  CampusMap(FrameLayout host, Bundle previous, boolean follow, PetState state, List<MapMarker> sensors,
+  CampusMap(FrameLayout host, Bundle previous, boolean follow, PetState state, MapFoodNotice foodNotice, List<MapMarker> sensors,
       int sensor, PetEnvironment env, IntConsumer onStation, Runnable onPet, Runnable onExplore) {
     Context context = host.getContext();
     MapLibre.getInstance(context);
@@ -43,7 +43,7 @@ final class CampusMap {
     this.onPet = onPet;
     this.onExplore = onExplore;
     this.following = follow;
-    markers = new CampusMarkers(context, state, sensors, sensor, env);
+    markers = new CampusMarkers(context, state, foodNotice, sensors, sensor, env);
     density = context.getResources().getDisplayMetrics().density;
     MapLibreMapOptions options = MapLibreMapOptions.createFromAttributes(context)
         .camera(new CameraPosition.Builder().target(CENTER).zoom(16.3).build())
@@ -110,6 +110,8 @@ final class CampusMap {
   }
 
   void bubble(String title, String values) { markers.bubble(title, values); }
+
+  void refreshMarkers() { markers.invalidate(); }
 
   void quests(java.util.Set<Integer> numbers) { markers.quests(numbers); }
 

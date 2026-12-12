@@ -86,6 +86,8 @@ abstract class FieldPages extends Ui {
 
   abstract void stopScan();
 
+  abstract void showFoodEarned(long amount);
+
   void setFieldContent(int layout, boolean brandedHeader) {
     setContentView(layout);
     int insetColor = getColor(brandedHeader ? R.color.cbnu_header_top : R.color.cbnu_screen);
@@ -1991,6 +1993,7 @@ abstract class FieldPages extends Ui {
               FeltTemp.values()[a], FeltHumidity.values()[b], selected, note, key);
           store.db.submitFeedback(input, r -> {
             if (r.ok && input.userId.equals(store.id)) {
+              if (!r.data.replayed) showFoodEarned(r.data.awardedFood);
               store.refreshUser(error -> updateHeaderFood());
             }
             if (!current(target)) return;
@@ -2049,8 +2052,10 @@ abstract class FieldPages extends Ui {
       String text = ((RadioButton) temp.getChildAt(a)).getText() + " · "
           + ((RadioButton) humidity.getChildAt(b)).getText() + " · "
           + String.join(", ", issueNames) + (note.isEmpty() ? "" : "\n" + note);
+      int earned = store.review.food(formSensor, formHour, d.photo != null);
       String result = store.review.submit(formSensor, formHour, text,
           a != 1 || b != 1 || !selected.contains(Issue.NONE), selected, d.photo != null);
+      showFoodEarned(earned);
       boardSensor = formSensor;
       boardHour = formHour;
       boardIssue = null;

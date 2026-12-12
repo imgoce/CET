@@ -7,6 +7,7 @@ import android.graphics.Paint;
 import android.graphics.PointF;
 import android.graphics.RectF;
 import android.graphics.Typeface;
+import android.os.SystemClock;
 import android.view.View;
 import com.opensrc.cet.analysis.SensorRegistry;
 import com.opensrc.cet.data.MapMarker;
@@ -31,6 +32,8 @@ import org.maplibre.android.maps.Projection;
 /** Screen coordinates always come from the same MapLibre camera as the underlying roads. */
 final class CampusMarkers extends View {
   private final PetArt art;
+  private final MapFoodNotice foodNotice;
+  private long scheduledExpiry;
   private int level;
   private String costume;
   private int stars;
@@ -66,9 +69,10 @@ final class CampusMarkers extends View {
         && point.y >= pos.y - 63 * dp && point.y <= pos.y + 4 * dp;
   }
 
-  CampusMarkers(Context context, PetState state, List<MapMarker> sensors, int sensor, PetEnvironment env) {
+  CampusMarkers(Context context, PetState state, MapFoodNotice foodNotice, List<MapMarker> sensors, int sensor, PetEnvironment env) {
     super(context);
     art = new PetArt(context);
+    this.foodNotice = foodNotice;
     level = (int) state.level;
     costume = state.equippedCostume;
     stars = state.stars(state.equippedCostume);
@@ -166,8 +170,34 @@ final class CampusMarkers extends View {
     if (pos != null) {
       art.weather(c, pos.x-32*dp, pos.y-62*dp, 64*dp, 60*dp, environment, 8);
       if (art.draw(c, pos.x, pos.y-29*dp, 67*dp, level, costume, stars, environment)) postInvalidateDelayed(50);
-      if (bubbleTitle != null) drawBubble(c, pos);
+      if (!drawFoodNotice(c, pos) && bubbleTitle != null) drawBubble(c, pos);
     }
+  }
+
+  private boolean drawFoodNotice(Canvas c, PointF pos) {
+    if (pos.x < 0 || pos.x > getWidth() || pos.y < 0 || pos.y - 60 * dp > getHeight()) return false;
+    long now = SystemClock.uptimeMillis();
+    long amount = foodNotice.visibleAmount(now);
+    if (amount == 0) return false;
+    if (scheduledExpiry != foodNotice.expiresAt()) {
+      scheduledExpiry = foodNotice.expiresAt();
+      postInvalidateDelayed(scheduledExpiry - now);
+    }
+
+    String label = "🍓 +" + amount;
+    text.setTypeface(Typeface.DEFAULT_BOLD);
+    text.setTextSize(16 * dp);
+    text.setColor(primary);
+    float halfWidth = text.measureText(label) / 2 + 11 * dp;
+    float x = Math.max(halfWidth, Math.min(getWidth() - halfWidth, pos.x));
+    float bottom = Math.max(30 * dp, pos.y - 66 * dp);
+    float radius = 15 * dp;
+    pins.setColor(0xffe5c9d5);
+    c.drawRoundRect(x-halfWidth, bottom-2*radius, x+halfWidth, bottom, radius, radius, pins);
+    pins.setColor(0xfffffafb);
+    c.drawRoundRect(x-halfWidth+dp, bottom-2*radius+dp, x+halfWidth-dp, bottom-dp, radius-dp, radius-dp, pins);
+    c.drawText(label, x, bottom-radius-(text.ascent()+text.descent())/2, text);
+    return true;
   }
 
   private void drawBubble(Canvas c, PointF pos) {

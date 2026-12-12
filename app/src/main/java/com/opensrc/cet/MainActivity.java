@@ -423,7 +423,7 @@ public final class MainActivity extends FieldPages
     bindAppHeader();
     bindBottomNavigation();
     LinearLayout zoom = findViewById(R.id.zoom);
-    map = new CampusMap(mapHost, mapState, following, user.pet, store.markers(), store.selected(),
+    map = new CampusMap(mapHost, mapState, following, user.pet, store.mapFoodNotice, store.markers(), store.selected(),
         store.petEnvironment(), this::selectSensor, this::toggleBubble, () -> {
           following = false;
           updateLocationTag();
@@ -1055,6 +1055,12 @@ public final class MainActivity extends FieldPages
     return preview() ? scan.active : ble != null && ble.active;
   }
 
+  @Override void showFoodEarned(long amount) {
+    if (amount <= 0) return;
+    store.mapFoodNotice.add(amount);
+    if (map != null) map.refreshMarkers();
+  }
+
   private BleScan.Host bleHost() {
     return new BleScan.Host() {
       @Override public UUID userId() { return store.id; }
@@ -1063,6 +1069,11 @@ public final class MainActivity extends FieldPages
       @Override public void observed(Measurement m) { store.observed(m); }
       @Override public void credited(CollectionResult result) {
         store.applyCollection(result);
+        if (result.credited && !result.replayed) {
+          long food = 0;
+          for (Grant grant : result.grants) food += grant.food;
+          showFoodEarned(food);
+        }
         if ("daily".equals(screen)) render();
         onStoreChanged();
       }
