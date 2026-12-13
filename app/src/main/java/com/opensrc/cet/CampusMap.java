@@ -35,7 +35,7 @@ final class CampusMap {
   private LatLng fix;
   private boolean following, started, resumed, closed;
 
-  CampusMap(FrameLayout host, Bundle previous, boolean follow, PetState state, List<MapMarker> sensors,
+  CampusMap(FrameLayout host, Bundle previous, boolean follow, PetState state, MapFoodNotice foodNotice, List<MapMarker> sensors,
       int sensor, PetEnvironment env, IntConsumer onStation, Runnable onPet, Runnable onExplore) {
     Context context = host.getContext();
     MapLibre.getInstance(context);
@@ -43,7 +43,7 @@ final class CampusMap {
     this.onPet = onPet;
     this.onExplore = onExplore;
     this.following = follow;
-    markers = new CampusMarkers(context, state, sensors, sensor, env);
+    markers = new CampusMarkers(context, state, foodNotice, sensors, sensor, env);
     density = context.getResources().getDisplayMetrics().density;
     MapLibreMapOptions options = MapLibreMapOptions.createFromAttributes(context)
         .camera(new CameraPosition.Builder().target(CENTER).zoom(16.3).build())
@@ -74,8 +74,8 @@ final class CampusMap {
     String details = "지도 데이터 © OpenStreetMap contributors\nOpen Database License (ODbL) 1.0\n"
         + "https://www.openstreetmap.org/copyright\nhttps://opendatacommons.org/licenses/odbl/1-0/\n\n"
         + "개신캠퍼스와 주변 구역의 건물·보행로·지명을 앱에 저장했습니다.\n지도 엔진: MapLibre Native.";
-    new AlertDialog.Builder(context).setTitle("오프라인 지도 정보").setMessage(details)
-        .setPositiveButton("닫기", null).show();
+    ActionButtonStyle.show(new AlertDialog.Builder(context).setTitle("오프라인 지도 정보").setMessage(details)
+        .setPositiveButton("닫기", null).create());
   }
 
   private int dp(float value) { return Math.round(value * density); }
@@ -110,6 +110,8 @@ final class CampusMap {
   }
 
   void bubble(String title, String values) { markers.bubble(title, values); }
+
+  void refreshMarkers() { markers.invalidate(); }
 
   void quests(java.util.Set<Integer> numbers) { markers.quests(numbers); }
 

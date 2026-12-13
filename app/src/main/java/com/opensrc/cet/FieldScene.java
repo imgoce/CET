@@ -11,9 +11,15 @@ final class FieldScene extends View {
   final int level;
   final String costume;
   final PetEnvironment env;
+  final int stars;
 
   FieldScene(Context c, int l, String skin, PetEnvironment env) {
+    this(c, l, skin, 0, env);
+  }
+
+  FieldScene(Context c, int l, String skin, int stars, PetEnvironment env) {
     super(c);
+    this.stars = stars;
     mascot = new PetArt(c);
     level = l;
     costume = skin;
@@ -51,8 +57,8 @@ final class FieldScene extends View {
       c.drawLine(x, y, x + h * .018f, y - h * .032f, p);
     }
     mascot.weather(c, 0, 0, w, h, env, 22);
-    mascot.draw(c, w * .50f, h * .55f, h * .90f, level, costume, env);
-    if (PetArt.animates(env)) postInvalidateDelayed(75);
+    boolean moving = mascot.draw(c, w * .50f, h * .55f, h * .90f, level, costume, stars, env);
+    if (moving) postInvalidateDelayed(40);
     c.restore();
   }
 }

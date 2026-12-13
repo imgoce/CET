@@ -2,6 +2,11 @@ package com.opensrc.cet;
 
 import android.content.SharedPreferences;
 import com.opensrc.cet.data.MapMarker;
+import com.opensrc.cet.data.BoardPost;
+import com.opensrc.cet.data.FeedbackFeed;
+import com.opensrc.cet.data.FeltHumidity;
+import com.opensrc.cet.data.FeltTemp;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -12,8 +17,10 @@ import com.opensrc.cet.analysis.SiteAggregator;
 import com.opensrc.cet.data.Issue;
 import com.opensrc.cet.results.ResultText;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.UUID;
 import java.util.List;
+import java.util.Map;
 
 /** Fixed, device-only scenario. Nothing in this class can call the team DB or public API. */
 final class ReviewField {
@@ -33,12 +40,11 @@ final class ReviewField {
   }
   boolean submitted(int sensor, int hour) { return prefs.contains(key(sensor, hour)); }
   int food(int sensor, int hour) { return food(sensor, hour, false); }
-  /** r4: 근거 1건부터 작성, 기본 먹이 + 사진 2개, 하루 피드백 먹이 60개 상한 */
+  /** r6.2: 근거 1건부터 작성, 사진 없이 20개·사진 한 장 30개, 하루 상한 없음 */
   int food(int sensor, int hour, boolean withPhoto) {
     if (submitted(sensor, hour)) return 0;
-    return com.opensrc.cet.pet.PetRewards.feedbackFood(evidence(sensor, hour), withPhoto, prefs.getInt("daily", 0));
+    return com.opensrc.cet.pet.PetRewards.feedbackFood(evidence(sensor, hour), withPhoto);
   }
-  int dailyLeft() { return Math.max(0, 60 - prefs.getInt("daily", 0)); }
 
   static final class Post {
     final LocalDate day;
@@ -78,6 +84,40 @@ final class ReviewField {
     return out;
   }
 
+  FeedbackFeed feed(Integer sensorFilter, Integer hourFilter, Issue issueFilter, boolean ascending) {
+    List<FeedbackFeed.Entry> entries = new ArrayList<>();
+    Map<LocalDate, Long> dayCounts = new HashMap<>();
+    for (int sensor : SENSORS) {
+      if (sensorFilter != null && sensor != sensorFilter) continue;
+      for (int hour : HOURS) {
+        if (hourFilter != null && hour != hourFilter) continue;
+        for (Post sample : posts(sensor, hour)) {
+          if (issueFilter != null && !sample.issues.contains(issueFilter)) continue;
+          String[] lines = sample.text.split("\n", 2);
+          String[] feelings = lines[0].split(" · ", 3);
+          FeltTemp temperature = feelings[0].equals("더워요") ? FeltTemp.HOT
+              : feelings[0].equals("추워요") ? FeltTemp.COLD : FeltTemp.OK;
+          String humidity = feelings.length > 1 ? feelings[1] : "";
+          FeltHumidity moisture = humidity.equals("습해요") ? FeltHumidity.HUMID
+              : humidity.equals("건조해요") ? FeltHumidity.DRY : FeltHumidity.OK;
+          String key = sensor + ":" + hour + ":" + sample.at;
+          BoardPost post = new BoardPost(UUID.nameUUIDFromBytes(key.getBytes(StandardCharsets.UTF_8)),
+              sample.at, sample.evidence, temperature, moisture, sample.issues,
+              lines.length > 1 ? lines[1] : null);
+          entries.add(new FeedbackFeed.Entry(sensor, "센서 " + sensor, sample.day, hour, post));
+          dayCounts.merge(sample.day, 1L, Long::sum);
+        }
+      }
+    }
+    Comparator<FeedbackFeed.Entry> order = Comparator
+        .comparing((FeedbackFeed.Entry entry) -> entry.collectionDate)
+        .thenComparingInt(entry -> entry.slotStartHour)
+        .thenComparing(entry -> entry.post.submittedAt)
+        .thenComparing(entry -> entry.post.feedbackId);
+    entries.sort(ascending ? order : order.reversed());
+    return new FeedbackFeed(entries, false, dayCounts);
+  }
+
   String submit(int sensor, int hour, String text, boolean uncomfortable, List<Issue> issues) {
     return submit(sensor, hour, text, uncomfortable, issues, false);
   }
@@ -89,7 +129,7 @@ final class ReviewField {
     for (Issue issue : issues) names.add(issue.name());
     prefs.edit().putStringSet(k + ".issues", names).putString(k, text).putBoolean(k + ".uncomfortable", uncomfortable)
         .putInt("daily", prefs.getInt("daily", 0) + award).apply();
-    return "테스트 지급 " + award + "개 · 응답 " + before + " → " + (before + 1) + "건";
+    return "응답 " + before + " → " + (before + 1) + "건";
   }
 
   SiteAggregator.SiteSlot<Issue> summary(int sensor, int hour, List<Post> posts) {

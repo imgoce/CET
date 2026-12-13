@@ -138,8 +138,8 @@ Content-Type: application/json
 ### ---------------------------------------------------------------------
 
 ### C1. 첫 기여: 구간 W1 [T, T+10s), 후보 7번 = 측정 7번
-# 기대: credited true, isShadowBefore false, grants [FIRST_SENSOR_DAY 2],
-#       foodBalance 2, normalRemainder 1, replayed false
+# 기대: credited true, isShadowBefore false, grants [FIRST_SENSOR_DAY 5],
+#       foodBalance 5, replayed false. 과거 날짜 예시이므로 오늘의 잔여 횟수에는 포함되지 않는다.
 # @name c1
 POST {{url}}/rest/v1/rpc/commit_collection
 apikey: {{key}}
@@ -219,7 +219,7 @@ Content-Type: application/json
 
 
 ### C6. 맞닿은 구간 [T+10s, T+20s) 은 겹치지 않는다
-# 기대: credited true, grants [FIRST_SENSOR_DAY 2] (15번 오늘 첫 기여), foodBalance 4, normalRemainder 2
+# 기대: credited true, grants [FIRST_SENSOR_DAY 5] (15번 수집일 첫 기여), foodBalance 10
 POST {{url}}/rest/v1/rpc/commit_collection
 apikey: {{key}}
 Content-Type: application/json
@@ -234,7 +234,7 @@ Content-Type: application/json
 
 
 ### C7. 31번 (온습도 고장): 공용 전송 생략, 원시 온습도 0
-# 기대: credited true, grants [FIRST_SENSOR_DAY 2], 저장된 온습도는 null
+# 기대: credited true, grants [FIRST_SENSOR_DAY 5], 저장된 온습도는 null
 POST {{url}}/rest/v1/rpc/commit_collection
 apikey: {{key}}
 Content-Type: application/json
@@ -249,7 +249,7 @@ Content-Type: application/json
 
 
 ### C8. 음영지역 센서 1번 (연구실, 처음엔 01~05가 음영)
-# 기대: credited true, isShadowBefore true, grants [FIRST_SENSOR_DAY 2], shadowRemainder 1
+# 기대: credited true, isShadowBefore true, grants [FIRST_SENSOR_DAY 5]
 POST {{url}}/rest/v1/rpc/commit_collection
 apikey: {{key}}
 Content-Type: application/json
@@ -318,14 +318,13 @@ Content-Type: application/json
 
 
 ### ---------------------------------------------------------------------
-### [4단계] 피드백 get_feedback_slots · submit_feedback (계약서 v1.5.1-r3 §09)
-###   U1 사용자로 이어서 한다. 피드백 단위 = (센서, KST 날짜, 3시간대 9/12/15/18시).
-###   보상 받는 제출은 그 시간대에 기여 인정 수집이 30건 이상 필요하다.
-###   30건 성공 흐름은 SupabaseTeamDbLiveTest(Java)가 확인한다. 여기서는 조회·실패만 본다.
+### [4단계] 피드백 get_feedback_slots · submit_feedback (계약서 r6.2 §09)
+###   오늘(KST) 본인이 수집한 센서·3시간대별로 근거 1건부터 한 글을 제출할 수 있다.
+###   글당 20개, 사진 첨부 시 총 30개이며 일일 지급 한도는 없다.
 ### ---------------------------------------------------------------------
 
 ### FB0. 피드백할 새 수집 (지금 시각, 연구실 센서 20번, 기여 인정)
-# 기대: credited true (9~21시 사이에 실행해야 시간대에 들어간다)
+# 기대: credited true
 POST {{url}}/rest/v1/rpc/commit_collection
 apikey: {{key}}
 Content-Type: application/json
@@ -340,7 +339,8 @@ Content-Type: application/json
 
 
 ### FB1. 오늘 센서 20번의 시간대 목록 (getFeedbackSlots)
-# 기대: collectionDate 오늘, 지금 시간대 하나에 evidenceCount ≥ 1, canSubmit false (30건 미만), previewFood 0
+# 기대: collectionDate 오늘, FB0 시간대 evidenceCount ≥ 1, canSubmit true, previewFood 20, previewFoodWithPhoto 30
+# @name feedbackSlots
 POST {{url}}/rest/v1/rpc/get_feedback_slots
 apikey: {{key}}
 Content-Type: application/json
@@ -348,15 +348,15 @@ Content-Type: application/json
 { "p_user_id": "{{userId}}", "p_sensor_no": 20 }
 
 
-### FB2. 근거 30건 미만에서 제출
-# 기대: 403, NOT_ELIGIBLE ("근거가 n/30건입니다")
+### FB2. FB0에서 수집한 시간대에 사진 없이 제출 (신규 사용자)
+# 기대: awardedFood 20, foodBalance는 제출 전보다 20 증가
 POST {{url}}/rest/v1/rpc/submit_feedback
 apikey: {{key}}
 Content-Type: application/json
 
 { "p_input": {
   "feedbackId": "{{$guid}}", "userId": "{{userId}}", "sensorNo": 20,
-  "collectionDate": "{{$localDatetime 'YYYY-MM-DD'}}", "slotStartHour": 12,
+  "collectionDate": "{{feedbackSlots.response.body.$.collectionDate}}", "slotStartHour": {{feedbackSlots.response.body.$.slots[0].slotStartHour}},
   "feltTemp": "HOT", "feltHumidity": "OK", "issues": ["NO_SHADE"], "memo": "햇빛이 강해요" } }
 
 

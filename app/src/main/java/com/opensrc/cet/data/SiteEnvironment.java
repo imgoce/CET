@@ -16,11 +16,24 @@ public final class SiteEnvironment {
     public final Instant humidityMeasuredAt;
     public final Integer eco2Ppm;
     public final Instant eco2MeasuredAt;
+    public final Integer co2Ppm;
+    public final Integer aqi;
+    public final Integer tvocPpb;
+    public final Instant lastObservedAt;
 
     public SiteEnvironment(int sensorNo, String siteName,
                            Double temperatureC, Instant tempMeasuredAt,
                            Double humidityRh, Instant humidityMeasuredAt,
                            Integer eco2Ppm, Instant eco2MeasuredAt) {
+        this(sensorNo, siteName, temperatureC, tempMeasuredAt, humidityRh, humidityMeasuredAt,
+                eco2Ppm, eco2MeasuredAt, null, null, null, null);
+    }
+
+    public SiteEnvironment(int sensorNo, String siteName,
+                           Double temperatureC, Instant tempMeasuredAt,
+                           Double humidityRh, Instant humidityMeasuredAt,
+                           Integer eco2Ppm, Instant eco2MeasuredAt,
+                           Integer co2Ppm, Integer aqi, Integer tvocPpb, Instant lastObservedAt) {
         this.sensorNo = sensorNo;
         this.siteName = Objects.requireNonNull(siteName, "siteName");
         this.temperatureC = temperatureC;
@@ -29,5 +42,9 @@ public final class SiteEnvironment {
         this.humidityMeasuredAt = humidityMeasuredAt;
         this.eco2Ppm = eco2Ppm;
         this.eco2MeasuredAt = eco2MeasuredAt;
+        this.co2Ppm = co2Ppm;
+        this.aqi = aqi;
+        this.tvocPpb = tvocPpb;
+        this.lastObservedAt = lastObservedAt;
     }
 }

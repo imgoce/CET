@@ -86,13 +86,13 @@ public final class FeedbackRules {
                 dailyFeedbackFoodGranted, submittedAt);
     }
 
-    /** §09 r4: 근거 1건 이상이면 제출 가능. 사진 한 장이면 +2, 일일 60개 한도 */
+    /** §09 r6.2: 근거 1건 이상이면 제출 가능. 사진 없이 20개, 사진 한 장이면 30개, 하루 상한 없음.
+     *  dailyFeedbackFoodGranted 는 표시용이며 지급량에 영향을 주지 않는다. */
     public static Decision evaluateSlot(int sensorNo, LocalDate collectionDate, int slotStartHour,
             int evidenceCount, boolean withPhoto, boolean alreadySubmitted, int dailyFeedbackFoodGranted,
             Instant submittedAt) {
         if (!SensorRegistry.isRegistered(sensorNo) || collectionDate == null || !validSlot(slotStartHour)
-                || submittedAt == null || evidenceCount < 0 || dailyFeedbackFoodGranted < 0
-                || dailyFeedbackFoodGranted > PetRewards.DAILY_FEEDBACK_FOOD_LIMIT) {
+                || submittedAt == null || evidenceCount < 0 || dailyFeedbackFoodGranted < 0) {
             return reject(ErrorCode.INVALID_INPUT);
         }
         if (!collectionDate.equals(submittedAt.atZone(KST).toLocalDate())) {
@@ -104,7 +104,7 @@ public final class FeedbackRules {
         if (evidenceCount < PetRewards.MIN_FEEDBACK_EVIDENCE) {
             return reject(ErrorCode.NOT_ELIGIBLE);
         }
-        return new Decision(null, null, PetRewards.forFeedback(evidenceCount, withPhoto, dailyFeedbackFoodGranted));
+        return new Decision(null, null, PetRewards.forFeedback(evidenceCount, withPhoto));
     }
 
     public static Decision evaluate(UUID feedbackId, UUID userId, int sensorNo, LocalDate collectionDate,

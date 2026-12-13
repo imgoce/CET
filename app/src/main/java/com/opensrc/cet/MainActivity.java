@@ -4,12 +4,15 @@ import android.Manifest;
 import android.app.*;
 import android.content.*;
 import android.content.pm.PackageManager;
+import android.content.res.ColorStateList;
 import android.graphics.drawable.Drawable;
 import android.location.*;
 import android.os.*;
 import android.view.*;
 import android.widget.*;
+import com.opensrc.cet.analysis.SensorRegistry;
 import com.opensrc.cet.data.*;
+import com.opensrc.cet.map.SensorDetailText;
 import com.opensrc.cet.map.SensorMapRepository;
 import com.opensrc.cet.results.ResultText;
 
@@ -58,11 +61,12 @@ public final class MainActivity extends FieldPages
   private TextView locationTag;
   private Bundle mapState;
   private boolean following = true, resumed, listening;
-  private LinearLayout menu, legend, sheet;
-  private TextView scanTitle, scanTime, scanList, scanResult, signalHint;
+  private LinearLayout legend, sheet;
+  private TextView scanTitle, scanStatus, scanTime, scanList, scanResult, scanValid, scanSensors, signalHint;
   private ProgressBar scanBar;
-  private TextView transfer;
-  private boolean expanded, foreground;
+  private TextView transfer, scanCounts;
+  private LinearLayout scanTotals;
+  private boolean foreground;
   private long exitDeadline;
   private LocalDate displayedDay;
   private PopupWindow menuPopup;
@@ -71,10 +75,12 @@ public final class MainActivity extends FieldPages
   private LinearLayout mapNotice;
   private TextView readingFallback;
   private String pending = "home";
-  private TextView homePetButton;
+  private boolean sensorPanelOpen;
   private LocationManager locations;
   static final DateTimeFormatter CLOCK =
       DateTimeFormatter.ofPattern("HH:mm", Locale.KOREA).withZone(ZoneId.of("Asia/Seoul"));
+  private static final DateTimeFormatter SENSOR_OBSERVED_AT =
+      DateTimeFormatter.ofPattern("M/d HH:mm", Locale.KOREA).withZone(CLOCK.getZone());
 
   static String time(Instant t) {
     return t == null ? "--" : CLOCK.format(t);
@@ -87,6 +93,8 @@ public final class MainActivity extends FieldPages
   @Override
   public void onCreate(Bundle state) {
     super.onCreate(state);
+    SystemBars.hideStatusBar(getWindow());
+    SystemBars.padForDisplay(findViewById(android.R.id.content), false);
     if (Build.VERSION.SDK_INT >= 33) {
       getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
           android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::onBackPressed);
@@ -108,13 +116,17 @@ public final class MainActivity extends FieldPages
       screen = "loading";
     }
     if (state != null) {
-      boardSensor = state.getInt("boardSensor", 7);
-      boardHour = state.getInt("boardHour", 12);
+      boardSensor = state.getInt("boardSensor", 0);
+      boardHour = state.getInt("boardHour", NO_SLOT);
+      String issue = state.getString("boardIssue");
+      boardIssue = issue == null ? null : Issue.valueOf(issue);
+      boardAscending = state.getBoolean("boardAscending");
       formSensor = state.getInt("formSensor");
       formHour = state.getInt("formHour", NO_SLOT);
       promptSensor = state.getInt("prompt");
       mapState = state.getBundle("mapState");
       following = state.getBoolean("following", true);
+      sensorPanelOpen = state.getBoolean("sensorPanelOpen");
     }
     render();
   }
@@ -124,9 +136,12 @@ public final class MainActivity extends FieldPages
     super.onSaveInstanceState(out);
     out.putBundle("mapState", map == null ? mapState : map.save());
     out.putBoolean("following", following);
+    out.putBoolean("sensorPanelOpen", sensorPanelOpen);
     out.putString("page", screen);
     out.putInt("boardSensor", boardSensor);
     out.putInt("boardHour", boardHour);
+    out.putString("boardIssue", boardIssue == null ? null : boardIssue.name());
+    out.putBoolean("boardAscending", boardAscending);
     out.putInt("formSensor", formSensor);
     out.putInt("formHour", formHour);
     out.putInt("prompt", promptSensor);
@@ -205,6 +220,7 @@ public final class MainActivity extends FieldPages
   }
 
   @Override protected void onDestroy() {
+    if (menuPopup != null) menuPopup.dismiss();
     detachHome();
     super.onDestroy();
   }
@@ -212,15 +228,17 @@ public final class MainActivity extends FieldPages
   /** 선택 지점 환경값이나 펫 상태가 서버에서 도착했을 때 */
   private void onStoreChanged() {
     if (isFinishing() || isDestroyed()) return;
+    updateHeaderFood();
     if ("home".equals(screen)) {
       if (map != null) {
         PetState pet = store.state().pet;
         map.updatePet(pet);
         map.select(store.selected(), store.petEnvironment());
-        homePetButton.setText("내 펫  Lv." + pet.level + "  ›");
       }
       drawSheet();
-    } else if ("pet".equals(screen) || "catalog".equals(screen) || "draw".equals(screen)) {
+    } else if ("pet".equals(screen)) {
+      refreshPetPage();
+    } else if ("catalog".equals(screen) || "draw".equals(screen)) {
       render();
     }
   }
@@ -234,25 +252,29 @@ public final class MainActivity extends FieldPages
   }
 
   private void loading() {
-    page("탐사대 접속");
-    gap(body, 12);
-    TextView status = txt("펫 정보를 불러오는 중이에요…", 18, ink, true);
-    add(body, status);
+    LinearLayout form = login(true);
+    TextView status = findViewById(R.id.login_status);
     store.refreshUser(
         error -> {
-          if (isFinishing() || !"loading".equals(screen)) return;
+          if (isFinishing() || isDestroyed() || !"loading".equals(screen)) return;
           if (error == null) {
             screen = pending;
             render();
             return;
           }
-          body.removeAllViews();
-          add(body, txt(error, 17, ink, true));
-          gap(body, 10);
-          add(body, button("다시 시도", true, this::render));
-          if (store.offline) add(body, button("저장된 지도 보기", false, this::openHome));
-          gap(body, 8);
-          add(body, button("다른 닉네임으로 접속", false, () -> {
+          status.setVisibility(View.GONE);
+          form.removeAllViews();
+          TextView message = txt(error, 14, errorColor, false);
+          message.setGravity(Gravity.CENTER);
+          add(form, message);
+          gap(form, 10);
+          add(form, button("다시 시도", true, this::render));
+          if (store.offline) {
+            gap(form, 8);
+            add(form, button("저장된 지도 보기", false, this::openHome));
+          }
+          gap(form, 8);
+          add(form, button("다른 닉네임으로 접속", false, () -> {
             store.logout();
             history.clear();
             screen = "login";
@@ -267,9 +289,8 @@ public final class MainActivity extends FieldPages
     exitDeadline = 0;
     if ("rank".equals(next)) store.forgetRanking();
     if ("home".equals(screen)) { promptSensor = 0; invitation = null; }
-    history.push(screen);
+    if (!(isSecondaryTab(screen) && isSecondaryTab(next))) history.push(screen);
     screen = next;
-    expanded = false;
     render();
   }
 
@@ -284,8 +305,8 @@ public final class MainActivity extends FieldPages
   @Override
   void openHome() {
     history.clear();
+    sensorPanelOpen = false;
     screen = "home";
-    expanded = false;
     render();
   }
 
@@ -296,6 +317,10 @@ public final class MainActivity extends FieldPages
       return;
     }
     if ("home".equals(screen)) {
+      if (sensorPanelOpen) {
+        closeSensorPanel();
+        return;
+      }
       long now = SystemClock.elapsedRealtime();
       if (now < exitDeadline) {
         finishAndRemoveTask();
@@ -317,6 +342,7 @@ public final class MainActivity extends FieldPages
 
   @Override
   void render() {
+    if (menuPopup != null) menuPopup.dismiss();
     detachHome();
     displayedDay = FieldStore.today();
     switch (screen) {
@@ -327,7 +353,7 @@ public final class MainActivity extends FieldPages
         home();
         break;
       case "login":
-        login();
+        login(false);
         break;
       case "loading":
         loading();
@@ -363,42 +389,41 @@ public final class MainActivity extends FieldPages
 
   @Override
   void page(String title) {
-    setContentView(R.layout.page);
+    boolean brandedHeader = isSecondaryTab(screen);
+    setFieldContent(R.layout.page, brandedHeader);
     body = findViewById(R.id.body);
     LinearLayout top = findViewById(R.id.toolbar);
-    if (!"login".equals(screen) && !"loading".equals(screen)) {
-      TextView back = button("‹", false, this::onBackPressed);
-      back.setTextSize(24);
-      back.setContentDescription("뒤로");
-      top.addView(back, dp(48), dp(48));
-      gap(top, 10);
+    if (brandedHeader) {
+      top.setVisibility(View.GONE);
+      bindAppHeader();
+      bindBottomNavigation();
+      return;
     }
+    TextView back = button("‹", false, this::onBackPressed);
+    back.setTextSize(24);
+    back.setContentDescription("뒤로");
+    top.addView(back, dp(48), dp(48));
+    gap(top, 10);
     weighted(top, txt(title, 20, ink, true));
     if (preview()) smallTag(top, "테스트 모드");
   }
 
   private void home() {
     body = null;
-    setContentView(R.layout.home);
+    setFieldContent(R.layout.home, true);
     mapHost = findViewById(R.id.map);
     mapNotice = findViewById(R.id.map_notice);
     if (!preview() && foreground) {
       store.sensorMap().addListener(this);
       store.sensorMap().start();
     }
-    menu = findViewById(R.id.menu);
     legend = findViewById(R.id.legend);
     sheet = findViewById(R.id.sheet);
     UserState user = store.state();
-    LinearLayout head = findViewById(R.id.home_header), title = column();
-    weighted(head, title);
-    eyebrow(title, preview() ? "테스트 모드 · 12:50 예시 위치" : "C.E.T.   /   충북대학교");
-    gap(title, 2);
-    add(title, txt("개신캠퍼스 탐사", 23, ink, true));
-    homePetButton = button("내 펫  Lv." + user.pet.level + "  ›", false, () -> go("pet"));
-    head.addView(homePetButton);
+    bindAppHeader();
+    bindBottomNavigation();
     LinearLayout zoom = findViewById(R.id.zoom);
-    map = new CampusMap(mapHost, mapState, following, user.pet, store.markers(), store.selected(),
+    map = new CampusMap(mapHost, mapState, following, user.pet, store.mapFoodNotice, store.markers(), store.selected(),
         store.petEnvironment(), this::selectSensor, this::toggleBubble, () -> {
           following = false;
           updateLocationTag();
@@ -428,7 +453,6 @@ public final class MainActivity extends FieldPages
         store.review.prefs.edit().putBoolean("prompt." + near, true).apply();
       }
     }
-    buildMenu();
     drawSheet();
   }
 
@@ -519,29 +543,80 @@ public final class MainActivity extends FieldPages
   }
 
   private void toggleBubble() {
+    if (!sensorPanelOpen) return;
     store.device.edit().putBoolean("bubble", !flag("bubble", true)).apply();
     drawSheet();
   }
 
   void selectSensor(int n) {
+    sensorPanelOpen = true;
+    exitDeadline = 0;
     store.select(n);
     if (map != null) map.select(n, store.petEnvironment());
     drawSheet();
   }
 
-  private void buildMenu() {
-    menu.removeAllViews();
-    TextView toggle = button("메뉴", false, () -> showMenu());
+  private static boolean isSecondaryTab(String page) {
+    return "scan".equals(page) || "pet".equals(page);
+  }
+
+  private void bindBottomNavigation() {
+    LinearLayout navigation = findViewById(R.id.home_navigation);
+    navigation.setVisibility(View.VISIBLE);
+    navigation.removeAllViews();
+    // 제스처 막대·버튼 내비게이션 영역만큼 아래(가로 모드는 좌우) 여백을 준다
+    SystemBars.padForNavigationBar(navigation);
+    addNavigationAction(navigation, "홈", R.drawable.ic_home, "home".equals(screen),
+        "home".equals(screen) ? this::closeSensorPanel : this::openHome);
+    gap(navigation, 6);
+    addNavigationAction(navigation, "센서", R.drawable.ic_sensor, "scan".equals(screen), () -> go("scan"))
+        .setContentDescription("센서 수집 열기");
+    gap(navigation, 6);
+    addNavigationAction(navigation, "펫", R.drawable.ic_pet, "pet".equals(screen), () -> go("pet"));
+  }
+
+  /** 현재 화면의 탭은 채운 색(흰 글자·흰 아이콘)으로 표시하고, 다시 눌러도 다른 동작을 하지 않게 둔다 */
+  private TextView addNavigationAction(LinearLayout navigation, String label, int icon, boolean selected,
+                                       Runnable action) {
+    TextView item = button(label, selected, action);
+    item.setCompoundDrawablesWithIntrinsicBounds(0, icon, 0, 0);
+    item.setCompoundDrawableTintList(ColorStateList.valueOf(selected ? WHITE : primary));
+    item.setCompoundDrawablePadding(dp(2));
+    item.setSelected(selected);
+    androidx.core.view.ViewCompat.setStateDescription(item, selected ? "현재 화면" : null);
+    weighted(navigation, item);
+    return item;
+  }
+
+  private void closeSensorPanel() {
+    if (sensorPanelOpen) {
+      sensorPanelOpen = false;
+      drawSheet();
+    }
+  }
+
+  private void bindAppHeader() {
+    findViewById(R.id.app_header).setVisibility(View.VISIBLE);
+    updateHeaderFood();
+    LinearLayout title = findViewById(R.id.app_header_title);
+    eyebrow(title, "충북대학교", getColor(R.color.cbnu_header_caption));
+    gap(title, 2);
+    add(title, txt("C.E.T.", 23, WHITE, true));
+
+    LinearLayout menu = findViewById(R.id.menu);
+    TextView toggle = button("메뉴", false, () -> showMenu(menu));
+    toggle.setTextColor(WHITE);
+    ActionButtonStyle.apply(toggle, ActionButtonStyle.Tone.HEADER, 14);
     Drawable icon = getDrawable(R.drawable.menu_lines);
     icon.setBounds(0, 0, dp(18), dp(18));
-    icon.setTint(primary);
+    icon.setTint(WHITE);
     toggle.setCompoundDrawables(icon, null, null, null);
     toggle.setCompoundDrawablePadding(dp(4));
     toggle.setContentDescription("메뉴 열기");
     menu.addView(toggle, new LinearLayout.LayoutParams(-2, -2));
   }
 
-  private void showMenu() {
+  private void showMenu(View anchor) {
     exitDeadline = 0;
     if (menuPopup != null && menuPopup.isShowing()) {
       menuPopup.dismiss();
@@ -549,26 +624,14 @@ public final class MainActivity extends FieldPages
     }
     String[] names = {"스킨 도감", "뽑기", "피드백", "일일 퀘스트", "설정"},
         pages = {"catalog", "draw", "board", "daily", "settings"};
-    int[] icons = {R.drawable.book, R.drawable.star, R.drawable.chat, android.R.drawable.checkbox_on_background, R.drawable.sliders};
+    int[] icons = {R.drawable.book, R.drawable.menu_capsule, R.drawable.chat,
+        R.drawable.menu_quest, R.drawable.sliders};
     LinearLayout panel = column();
     pad(panel, 5, 5);
+    addMenuItem(panel, "지점 선택", R.drawable.menu_site_pin, true, this::chooseSite);
     for (int i = 0; i < names.length; i++) {
-      final String dest = pages[i];
-      TextView item =
-          button(
-              names[i],
-              false,
-              () -> {
-                menuPopup.dismiss();
-                go(dest);
-              });
-      item.setBackground(shape(WHITE, 12, false));
-      Drawable icon = getDrawable(icons[i]);
-      icon.setBounds(0, 0, dp(18), dp(18));
-      icon.setTint(primary);
-      item.setCompoundDrawables(icon, null, null, null);
-      item.setCompoundDrawablePadding(dp(10));
-      add(panel, item);
+      String destination = pages[i];
+      addMenuItem(panel, names[i], icons[i], false, () -> go(destination));
     }
     ScrollView scroll = new ScrollView(this);
     scroll.addView(panel);
@@ -576,9 +639,23 @@ public final class MainActivity extends FieldPages
     menuPopup.setOutsideTouchable(true);
     menuPopup.setBackgroundDrawable(shape(WHITE, 16, true));
     menuPopup.setElevation(dp(7));
-    menuPopup.setOnDismissListener(() -> expanded = false);
-    expanded = true;
-    menuPopup.showAsDropDown(menu, 0, dp(3), Gravity.END);
+    menuPopup.setOnDismissListener(() -> menuPopup = null);
+    menuPopup.showAsDropDown(anchor, 0, dp(3), Gravity.END);
+  }
+
+  private void addMenuItem(LinearLayout panel, String label, int icon, boolean outlined,
+                           Runnable action) {
+    TextView item = button(label, false, () -> {
+      menuPopup.dismiss();
+      action.run();
+    });
+    item.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+    item.setTextSize(14);
+    pad(item, 10, 5);
+    ActionButtonStyle.apply(item, outlined ? ActionButtonStyle.Tone.ROSE : ActionButtonStyle.Tone.OUTLINE, 11);
+    item.setCompoundDrawablesRelativeWithIntrinsicBounds(icon, 0, 0, 0);
+    item.setCompoundDrawablePadding(dp(9));
+    add(panel, item);
   }
 
   private void drawSheet() {
@@ -594,11 +671,12 @@ public final class MainActivity extends FieldPages
     String reading = rx.sensorNo == 0 ? "아직 수신한 기록이 없어요"
         : rx.siteName + " · " + time(rx.tempMeasuredAt) + " 수신";
     readingFallback = null;
-    if (!preview() && flag("bubble", true)) {
+    boolean showBubble = sensorPanelOpen && flag("bubble", true);
+    if (!preview() && showBubble) {
       readingFallback = smallTag(legend, reading);
       readingFallback.setVisibility(lastFix == null ? View.VISIBLE : View.GONE);
     }
-    if (map != null) map.bubble(flag("bubble", true) ? reading : null,
+    if (map != null) map.bubble(showBubble ? reading : null,
         value(rx.temperatureC, "°C") + "  /  " + value(rx.humidityRh, "%"));
     mapNotice.removeAllViews();
     if (preview()) {
@@ -637,58 +715,167 @@ public final class MainActivity extends FieldPages
       }
     }
     sheet.removeAllViews();
+    findViewById(R.id.sensor_panel).setVisibility(sensorPanelOpen ? View.VISIBLE : View.GONE);
+    if (!sensorPanelOpen) return;
+    MapMarker marker = null;
+    if (preview()) {
+      for (MapMarker candidate : store.markers()) {
+        if (candidate.sensorNo == e.sensorNo) {
+          marker = candidate;
+          break;
+        }
+      }
+    } else {
+      marker = store.sensorMap().marker(e.sensorNo);
+    }
     LinearLayout line = row();
     add(sheet, line);
     LinearLayout title = column();
     weighted(line, title);
-    eyebrow(title, "선택한 관측 지점");
+    eyebrow(title, "현재 센서");
     gap(title, 2);
-    add(title, txt(e.siteName, 22, ink, true));
-    line.addView(button("지점 선택  ⌄", false, this::chooseSite));
+    LinearLayout name = row();
+    title.addView(name, -2, -2);
+    name.addView(txt(sensorName(e), 22, ink, true), new LinearLayout.LayoutParams(-2, -2, 1));
+    if (e.sensorNo != 0) addShadowStatus(name, marker);
+    gap(line, 6);
+    line.addView(button("센서 선택  ⌄", false, this::chooseSite));
     if (preview() && e.sensorNo != 0 && store.review.quest(e.sensorNo)) {
-      add(sheet, button("이 지점의 의뢰 · " + ReviewField.slot(12) + " 의견 작성", false, this::openForm));
+      add(sheet, button("현장 의뢰", false, () -> showSensorChoices("의견을 남길 시간대",
+          Collections.singletonList(12), ReviewField::slot, hour -> openFormAt(e.sensorNo, hour))));
     }
     if (!preview() && e.sensorNo != 0) {
       if (quests != null && Objects.equals(store.id, questOwner)) {
         List<Quest> options = new ArrayList<>();
-        List<String> labels = new ArrayList<>();
         for (Quest q : quests.quests) if (q.sensorNo == e.sensorNo) {
           options.add(q);
-          labels.add(ResultText.slot(q.slotStartHour) + " · 의견 " + q.responseN + "건");
         }
-        if (!options.isEmpty()) add(sheet, button("이 지점의 현장 의뢰", false, () ->
-            new AlertDialog.Builder(this).setTitle("의견을 남길 시간대")
-                .setItems(labels.toArray(new String[0]), (dialog, i) -> openQuest(options.get(i))).show()));
+        if (!options.isEmpty()) add(sheet, button("현장 의뢰", false, () ->
+            showSensorChoices("의견을 남길 시간대", options,
+                quest -> ResultText.slot(quest.slotStartHour) + " · 의견 " + quest.responseN + "건",
+                this::openQuest)));
       }
-      MapMarker marker = store.sensorMap().marker(e.sensorNo);
-      if (marker != null) {
-        copy(sheet, "최근 관측 " + com.opensrc.cet.map.SensorDetailText.temperature(marker)
-            + " · " + com.opensrc.cet.map.SensorDetailText.measuredAt(marker)
-            + "\n설치 위치 " + com.opensrc.cet.map.SensorDetailText.location(marker));
-        add(sheet, button("센서 상세 · " + com.opensrc.cet.map.SensorDetailText.shadow(marker), false,
-            () -> new AlertDialog.Builder(this).setTitle(com.opensrc.cet.map.SensorDetailText.title(marker))
-                .setMessage(com.opensrc.cet.map.SensorDetailText.contentDescription(marker, Instant.now())
-                    + "\n설치 좌표 " + com.opensrc.cet.map.SensorDetailText.location(marker)
-                    + "\n최근 측정 " + com.opensrc.cet.map.SensorDetailText.measuredAt(marker))
-                .setPositiveButton("닫기", null).show()));
-      }
+    }
+    if (e.sensorNo != 0) {
+      MapMarker selectedMarker = marker;
+      gap(sheet, 6);
+      add(sheet, button("센서 상세 보기", false, () -> showSensorDetails(e, selectedMarker)));
     }
     gap(sheet, 6);
     LinearLayout metrics = row();
     add(sheet, metrics);
-    metric(metrics, "온도", value(e.temperatureC, "°C"), e.tempMeasuredAt);
+    metric(metrics, "온도", value(e.temperatureC, "°C"));
     gap(metrics, 7);
-    metric(metrics, "습도", value(e.humidityRh, "%"), e.humidityMeasuredAt);
-    gap(sheet, 8);
-    add(sheet, button(scanning() ? "수집 진행 상황 보기" : "센서 수집 열기", true, () -> go("scan")));
+    metric(metrics, "습도", value(e.humidityRh, "%"));
   }
 
-  private void metric(LinearLayout parent, String title, String val, Instant at) {
+  private String sensorName(SiteEnvironment e) {
+    if (e.sensorNo == 0) return "센서를 선택해 주세요";
+    return SensorRegistry.isRegistered(e.sensorNo)
+        && e.siteName.equals(SensorRegistry.toPublicName(e.sensorNo)) ? "센서 " + e.sensorNo : e.siteName;
+  }
+
+  private void addShadowStatus(LinearLayout name, MapMarker marker) {
+    Boolean shadow = marker == null ? null : marker.isShadow;
+    boolean shaded = Boolean.TRUE.equals(shadow);
+    TextView status = txt(shadow == null ? "확인 중" : shaded ? "음영지역" : "일반 지역",
+        11, shaded ? 0xff204c4d : muted, true);
+    if (shaded) status.setContentDescription(SensorDetailText.shadow(marker));
+    pad(status, 8, 4);
+    status.setBackground(shape(shaded ? 0xffe5f1ef : WHITE, 16, !shaded));
+    gap(name, 6);
+    name.addView(status, -2, -2);
+  }
+
+  private void showSensorDetails(SiteEnvironment environment, MapMarker marker) {
+    LinearLayout content = column();
+    fillSensorDetails(content, environment, marker);
+    AlertDialog dialog = sensorDialog("센서 상세 보기", content);
+    ActionButtonStyle.show(dialog);
+    if (!preview()) {
+      store.db.getSiteEnvironment(environment.sensorNo, result -> {
+        if (!isFinishing() && !isDestroyed() && dialog.isShowing() && result.ok) {
+          fillSensorDetails(content, result.data, store.sensorMap().marker(environment.sensorNo));
+        }
+      });
+    }
+  }
+
+  private void fillSensorDetails(LinearLayout content, SiteEnvironment e, MapMarker marker) {
+    content.removeAllViews();
+    boolean courseSensor = SensorRegistry.isCourseSensor(e.sensorNo);
+    Double temperature = e.temperatureC;
+    Double humidity = e.humidityRh;
+    Integer carbonDioxide = courseSensor ? e.eco2Ppm : e.co2Ppm;
+    Integer aqi = e.aqi;
+    Integer tvoc = e.tvocPpb;
+    Instant recent = e.lastObservedAt;
+    if (marker != null) {
+      recent = newerObservation(recent, marker.lastSeenAt);
+      if (temperature == null) temperature = marker.temperatureC;
+      if (carbonDioxide == null && marker.co2Ppm > 0) carbonDioxide = marker.co2Ppm;
+    }
+    for (Instant at : new Instant[] {e.tempMeasuredAt, e.humidityMeasuredAt, e.eco2MeasuredAt}) {
+      recent = newerObservation(recent, at);
+    }
+    if (preview()) {
+      for (Measurement sample : scan.visible) {
+        if (sample.sensorNo != e.sensorNo) continue;
+        temperature = sample.temperatureC;
+        humidity = sample.humidityRh;
+        carbonDioxide = sample.eco2Ppm;
+        aqi = sample.aqi;
+        tvoc = sample.tvocPpb;
+        recent = newerObservation(recent, sample.measuredAt);
+        break;
+      }
+    }
+
+    add(content, sensorReading("센서 이름", sensorName(e)));
+    addReadingDivider(content);
+    addSensorDetailRow(content, "온도", value(temperature, "°C"), "습도", value(humidity, "%"));
+    addSensorDetailRow(content, "공기질 지수 (AQI)", sensorReadingValue(aqi, ""),
+        courseSensor ? "추정 이산화탄소 (eCO₂)" : "이산화탄소 (CO₂)",
+        sensorReadingValue(carbonDioxide, " ppm"));
+    add(content, sensorReading("총휘발성유기화합물 (TVOC)", sensorReadingValue(tvoc, " ppb")));
+    addReadingDivider(content);
+    addSensorDetailRow(content, "설치 좌표", marker == null ? "--" : SensorDetailText.location(marker),
+        "최근 관측", recent == null ? "--" : SENSOR_OBSERVED_AT.format(recent));
+  }
+
+  private static Instant newerObservation(Instant current, Instant candidate) {
+    return candidate != null && (current == null || candidate.isAfter(current)) ? candidate : current;
+  }
+
+  private static String sensorReadingValue(Integer reading, String unit) {
+    return reading == null ? "--" : reading + unit;
+  }
+
+  private void addSensorDetailRow(LinearLayout content, String firstLabel, String firstValue,
+                                  String secondLabel, String secondValue) {
+    LinearLayout readings = row();
+    readings.setGravity(Gravity.TOP);
+    weighted(readings, sensorReading(firstLabel, firstValue));
+    gap(readings, 12);
+    weighted(readings, sensorReading(secondLabel, secondValue));
+    add(content, readings);
+    gap(content, 12);
+  }
+
+  private LinearLayout sensorReading(String label, String reading) {
+    LinearLayout field = column();
+    add(field, txt(label, 12, muted, false));
+    gap(field, 3);
+    add(field, txt(reading, 17, ink, true));
+    return field;
+  }
+
+  private void metric(LinearLayout parent, String title, String val) {
     LinearLayout b = column();
     b.setBackground(shape(WHITE, 13, true));
     pad(b, 10, 6);
     weighted(parent, b);
-    add(b, txt(title + "  ·  " + time(at), 12, muted, false));
+    add(b, txt(title, 12, muted, false));
     add(b, txt(val, 20, ink, true));
   }
 
@@ -699,12 +886,10 @@ public final class MainActivity extends FieldPages
       store.sensorMap().refreshMarkers();
       return;
     }
-    String[] names = new String[all.size()];
-    for (int i = 0; i < names.length; i++) names[i] = "센서 " + all.get(i).sensorNo;
-    new AlertDialog.Builder(this)
-        .setTitle("관측 지점 선택")
-        .setItems(names, (d, w) -> selectSensor(all.get(w).sensorNo))
-        .show();
+    showSensorChoices("센서 선택", all, marker -> "센서 " + marker.sensorNo, marker -> {
+      if (!"home".equals(screen)) openHome();
+      selectSensor(marker.sensorNo);
+    });
   }
 
   private boolean flag(String key, boolean def) {
@@ -777,11 +962,11 @@ public final class MainActivity extends FieldPages
           !shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_COARSE_LOCATION) &&
           !shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_FINE_LOCATION);
       if (blocked) {
-        new AlertDialog.Builder(this).setMessage("앱 설정에서 위치 권한을 허용해 주세요.")
+        ActionButtonStyle.show(new AlertDialog.Builder(this).setMessage("앱 설정에서 위치 권한을 허용해 주세요.")
             .setPositiveButton("앱 설정", (d, w) -> startActivity(new Intent(
                 android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                 android.net.Uri.parse("package:" + getPackageName()))))
-            .setNegativeButton("닫기", null).show();
+            .setNegativeButton("닫기", null).create());
       } else {
         store.device.edit().putBoolean("askedLocation", true).apply();
         requestPermissions(new String[]{Manifest.permission.ACCESS_COARSE_LOCATION,
@@ -870,6 +1055,12 @@ public final class MainActivity extends FieldPages
     return preview() ? scan.active : ble != null && ble.active;
   }
 
+  @Override void showFoodEarned(long amount) {
+    if (amount <= 0) return;
+    store.mapFoodNotice.add(amount);
+    if (map != null) map.refreshMarkers();
+  }
+
   private BleScan.Host bleHost() {
     return new BleScan.Host() {
       @Override public UUID userId() { return store.id; }
@@ -877,22 +1068,12 @@ public final class MainActivity extends FieldPages
       @Override public List<MapMarker> sites() { return store.markers(); }
       @Override public void observed(Measurement m) { store.observed(m); }
       @Override public void credited(CollectionResult result) {
-        if (!result.replayed && !result.grants.isEmpty()) {
-          List<String> rewards = new ArrayList<>();
-          for (Grant g : result.grants) {
-            String why;
-            switch (g.reason) {
-              case FIRST_SENSOR_DAY: why = "오늘의 첫 수집"; break;
-              case SHADOW_FIVE: why = "음영지역 5회 수집"; break;
-              default: why = "일반지역 5회 수집";
-            }
-            rewards.add(why + " · 먹이 +" + g.food);
-          }
-          rewardMessage = String.join("\n", rewards);
-          toast(rewardMessage);
-          if ("pet".equals(screen)) render();
-        }
         store.applyCollection(result);
+        if (result.credited && !result.replayed) {
+          long food = 0;
+          for (Grant grant : result.grants) food += grant.food;
+          showFoodEarned(food);
+        }
         if ("daily".equals(screen)) render();
         onStoreChanged();
       }
@@ -900,6 +1081,21 @@ public final class MainActivity extends FieldPages
         if ("scan".equals(screen) && scanBar != null) updateRealScan();
       }
     };
+  }
+
+  /** 처음이면 권한 창을, 이미 '다시 묻지 않음'으로 거절했으면 앱 설정 화면을 연다 */
+  private void askBlePermission() {
+    for (String permission : BleScan.permissions()) {
+      if (checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED
+          && flag("bleAsked", false) && !shouldShowRequestPermissionRationale(permission)) {
+        toast("설정 > 권한에서 주변 기기·위치를 허용해 주세요.");
+        startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            android.net.Uri.parse("package:" + getPackageName())));
+        return;
+      }
+    }
+    store.device.edit().putBoolean("bleAsked", true).apply();
+    requestPermissions(BleScan.permissions(), 42);
   }
 
   private void startRealScan() {
@@ -913,82 +1109,91 @@ public final class MainActivity extends FieldPages
   }
 
   private void realScanPage() {
-
-    gap(body, 6);
-    add(body, txt("주변 센서 탐색", 29, ink, true));
-    gap(body, 8);
-    copy(body, "주변 센서의 환경값을 10초마다 모아요. "
-        + "가장 가까운 센서의 새 측정값으로 수집에 기여할 수 있어요.");
-    gap(body, 12);
-    LinearLayout c = card(body);
-    scanTitle = txt("", 18, ink, true);
-    add(c, scanTitle);
-    gap(c, 6);
-    scanTime = txt("", 15, muted, false);
-    add(c, scanTime);
-    scanBar = bar(c, 0, 10);
-    gap(c, 10);
-    TextView start = button(ble.active ? "수집 중지" : "수집 시작", true, () -> {
+    LinearLayout controls = scanControls();
+    // 수집 시작은 항상 누를 수 있다. 권한이 없으면 이 버튼이 권한 요청을 띄우고, 허용되면 바로 실제 BLE 스캔을 시작한다.
+    add(controls, button(ble.active ? "수집 중지" : "수집 시작", true, () -> {
       if (ble.active) ble.stop();
+      else if (!BleScan.permitted(this)) askBlePermission();
       else startRealScan();
       render();
-    });
-    add(c, start);
-    if (!BleScan.permitted(this)) {
-      inactive(start);
-      copy(c, "주변 기기와 위치 권한을 허용하면 수집할 수 있어요.");
-      add(c, button("수집 권한 설정", false, () -> {
-        for (String permission : BleScan.permissions()) {
-          if (checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED
-              && flag("bleAsked", false) && !shouldShowRequestPermissionRationale(permission)) {
-            startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                android.net.Uri.parse("package:" + getPackageName())));
-            return;
-          }
-        }
-        store.device.edit().putBoolean("bleAsked", true).apply();
-        startRealScan();
-      }));
-    }
-    if (!ble.active && BleScan.permitted(this) && !ble.bluetoothOn()) {
-      gap(c, 8);
-      copy(c, "블루투스가 꺼져 있어요. 켠 뒤 수집을 시작해 주세요.");
-    }
-    if (!gps() || !permitted()) {
-      gap(c, 8);
-      copy(c, "기기 위치가 꺼져 있으면 표본만 저장되고 기여는 인정되지 않아요.");
-    }
+    }));
+    scanResultCards();
+    updateRealScan();
+  }
+
+  private LinearLayout scanControls() {
+    gap(body, 6);
+    add(body, txt("주변 센서 탐색", 29, ink, true));
+    gap(body, 12);
+    LinearLayout controls = card(body);
+    LinearLayout title = row();
+    add(controls, title);
+    scanTitle = txt("", 18, ink, true);
+    weighted(title, scanTitle);
+    scanStatus = txt("", 11, primary, true);
+    pad(scanStatus, 8, 4);
+    scanStatus.setBackground(shape(getColor(R.color.cbnu_ripple), 16, false));
+    title.addView(scanStatus, -2, -2);
+    gap(controls, 6);
+    scanTime = txt("", 15, muted, false);
+    add(controls, scanTime);
+    scanBar = bar(controls, 0, 10);
+    gap(controls, 10);
+    return controls;
+  }
+
+  private void scanResultCards() {
     heading(body, "수신 센서");
     LinearLayout list = card(body);
     scanList = txt("", 16, ink, false);
     add(list, scanList);
     heading(body, "최근 구간");
     LinearLayout result = card(body);
-    scanResult = txt("", 15, primary, true);
+    scanResult = txt("", 15, ink, true);
     add(result, scanResult);
+    scanValid = txt("", 17, primary, true);
+    scanValid.setPadding(0, dp(4), 0, 0);
+    add(result, scanValid);
+    scanSensors = txt("", 13, ink, false);
+    scanSensors.setPadding(0, dp(6), 0, 0);
+    add(result, scanSensors);
+    scanTotals = column();
+    add(result, scanTotals);
+    addReadingDivider(scanTotals);
+    scanCounts = txt("", 13, muted, false);
+    add(scanTotals, scanCounts);
+    transfer = txt("", 13, primary, false);
+    transfer.setPadding(0, dp(6), 0, 0);
+    add(result, transfer);
     gap(body, 8);
-    transfer = txt("", 14, muted, false);
-    add(body, transfer);
-    gap(body, 8);
-    signalHint = button("유효한 센서 신호를 받지 못했어요 · 지도 이동", false, this::openHome);
+    signalHint = button("지도 이동", false, this::openHome);
     add(body, signalHint);
-    updateRealScan();
   }
 
   private void updateRealScan() {
-    // 보낸 기록과 서버가 개인 기여로 승인한 횟수를 따로 보여 준다
-    String counts = "이번 수집 · 전송 " + ble.sentCount + "건 · 서버 승인 기여 " + ble.creditedCount + "회";
-    boolean showCounts = ble.active || ble.sentCount > 0;
-    String line = ble.transfer.isEmpty() ? (showCounts ? counts : "")
-        : ble.transfer + (showCounts ? "\n" + counts : "");
-    transfer.setText(line);
-    transfer.setVisibility(line.isEmpty() ? View.GONE : View.VISIBLE);
-    scanTitle.setText(ble.active ? "●   수집 중" : "○   수집 대기");
-    int sec = ble.seconds();
-    scanTime.setText("완료 " + ble.completed + "구간   ·   현재 " + sec + " / 10초");
+    String status = "";
+    if (!BleScan.permitted(this)) status = "권한 필요";
+    else if (!ble.bluetoothOn()) status = "블루투스 꺼짐";
+    else if (ble.problem != null) status = "수집 오류";
+    else if (ble.active && (!gps() || !permitted())) status = "위치 필요";
+    updateScanControls(ble.active, ble.completed, ble.seconds(), status);
+    updateScanReadings(ble.visible.values());
+    updateRecentScan(ble.completed, ble.recentSensors, ble.recentNearestSensor,
+        "이번 수집 누적 · 전송 " + ble.sentCount + "건 · 승인 기여 " + ble.creditedCount + "회",
+        ble.transfer);
+    signalHint.setVisibility(ble.silent() ? View.VISIBLE : View.GONE);
+  }
+
+  private void updateScanControls(boolean active, int completed, int sec, String status) {
+    scanTitle.setText(active ? "●   수집 중" : "○   수집 대기");
+    scanTime.setText("완료 " + completed + "구간   ·   현재 " + sec + " / 10초");
     scanBar.setProgress(sec);
+    showScanText(scanStatus, status);
+  }
+
+  private void updateScanReadings(Iterable<Measurement> readings) {
     StringBuilder s = new StringBuilder();
-    for (Measurement m : ble.visible.values()) {
+    for (Measurement m : readings) {
       if (s.length() > 0) s.append("\n\n");
       s.append("센서 ").append(m.sensorNo).append("     ").append(m.rssiDbm).append(" dBm   ·   ")
           .append(time(m.collectedAt)).append("\n온도   ").append(value(m.temperatureC, "°C"));
@@ -997,9 +1202,27 @@ public final class MainActivity extends FieldPages
       if (m.eco2Ppm != null) s.append("   ·   eCO₂ ").append(m.eco2Ppm).append(" ppm");
     }
     scanList.setText(s.length() == 0 ? "수신된 신호가 없어요." : s.toString());
-    scanResult.setText(ble.problem == null ? ble.result : ble.problem);
-    signalHint.setVisibility(ble.active && SystemClock.elapsedRealtime() - ble.lastSignal >= 30000
-        ? View.VISIBLE : View.GONE);
+  }
+
+  private void updateRecentScan(int completed, List<Integer> sensors, Integer nearest,
+                                String totals, String transferStatus) {
+    scanResult.setText(completed == 0 ? "아직 완료된 구간이 없어요." : "구간 " + completed + " 완료");
+    scanResult.setTextColor(completed == 0 ? muted : ink);
+    showScanText(scanValid, completed == 0 ? "" : sensors.isEmpty()
+        ? "유효 데이터 없음 · 0건" : "유효 데이터 수집 · " + sensors.size() + "건");
+    StringJoiner sensorNames = new StringJoiner(", ");
+    for (int sensor : sensors) sensorNames.add(String.valueOf(sensor));
+    String sensorSummary = sensors.isEmpty() ? "" : "수신 센서 " + sensorNames;
+    if (nearest != null) sensorSummary += " · 가장 가까운 센서 " + nearest;
+    showScanText(scanSensors, sensorSummary);
+    scanCounts.setText(totals);
+    scanTotals.setVisibility(completed == 0 ? View.GONE : View.VISIBLE);
+    showScanText(transfer, transferStatus);
+  }
+
+  private void showScanText(TextView view, String text) {
+    view.setText(text);
+    view.setVisibility(text.isEmpty() ? View.GONE : View.VISIBLE);
   }
 
   private void scanPage() {
@@ -1009,20 +1232,8 @@ public final class MainActivity extends FieldPages
       return;
     }
     eyebrow(body, "BLE   /   모의 신호");
-    gap(body, 6);
-    add(body, txt("주변 센서 탐색", 29, ink, true));
-    gap(body, 8);
-    copy(body, "10초 구간이 끝나면 예시 위치에서 가까운 수신 센서를 우왕이에 반영해요.");
-    gap(body, 12);
-    LinearLayout c = card(body);
-    scanTitle = txt("", 18, ink, true);
-    add(c, scanTitle);
-    gap(c, 6);
-    scanTime = txt("", 15, muted, false);
-    add(c, scanTime);
-    scanBar = bar(c, 0, 10);
+    LinearLayout c = scanControls();
     boolean bt = flag("bt", true), permission = flag("blePerm", true);
-    gap(c, 10);
     TextView start =
         button(
             scan.active ? "수집 중지" : "모의 수집 시작",
@@ -1036,50 +1247,19 @@ public final class MainActivity extends FieldPages
     add(c, start);
     if (!bt || !permission) {
       gap(c, 8);
-      copy(c, !bt ? "블루투스가 꺼져 있어요." : "스캔 권한이 필요해요.");
       add(c, button("테스트 설정 열기", false, () -> go("settings")));
     }
-    heading(body, "수신 센서");
-    LinearLayout list = card(body);
-    scanList = txt("", 16, ink, false);
-    add(list, scanList);
-    heading(body, "최근 구간");
-    LinearLayout result = card(body);
-    scanResult = txt("", 15, primary, true);
-    add(result, scanResult);
-    gap(result, 6);
-    copy(result, "모의 수집은 기록 후보만 표시해요. 먹이와 랭킹은 그대로예요.");
-    gap(body, 8);
-    transfer = txt("", 14, muted, false);
-    add(body, transfer);
+    scanResultCards();
     add(body, button("전송 상태 예시 선택", false, this::transferExamples));
-    gap(body, 8);
-    signalHint = button("유효한 센서 신호를 받지 못했어요 · 지도 이동", false, this::openHome);
-    add(body, signalHint);
     updateScan();
   }
 
   private void updateScan() {
-    transfer.setText(transferLabel());
-    transfer.setVisibility(transfer.length() == 0 ? View.GONE : View.VISIBLE);
-    scanTitle.setText(scan.active ? "●   수집 중" : "○   수집 대기");
-    scanTime.setText(
-        "완료 " + scan.completed + "구간   ·   현재 " + (scan.active ? scan.tick % 10 : 0) + " / 10초");
-    scanBar.setProgress(scan.active ? scan.tick % 10 : 0);
-    StringBuilder s = new StringBuilder();
-    for (Measurement m : scan.visible) {
-      if (s.length() > 0) s.append("\n\n");
-      s.append(m.sensorNo == 7 ? "opensrc1" : "opensrc2")
-          .append("  ·  센서 ")
-          .append(m.sensorNo)
-          .append("     ")
-          .append(m.rssiDbm)
-          .append(" dBm\n")
-          .append("온도   ")
-          .append(value(m.temperatureC, "°C"));
-    }
-    scanList.setText(s.length() == 0 ? "수신된 신호가 없어요." : s.toString());
-    scanResult.setText(scan.result);
+    updateScanControls(scan.active, scan.completed, scan.active ? scan.tick % 10 : 0,
+        !flag("blePerm", true) ? "권한 필요" : !flag("bt", true) ? "블루투스 꺼짐" : "");
+    updateScanReadings(scan.visible);
+    updateRecentScan(scan.completed, scan.recentSensors, scan.recentNearestSensor,
+        "이번 수집 누적 · 전송 0건 · 승인 기여 0회", transferLabel());
     signalHint.setVisibility(
         scan.active && scan.silent && scan.tick >= 30 ? View.VISIBLE : View.GONE);
   }
@@ -1174,14 +1354,14 @@ public final class MainActivity extends FieldPages
       toggle(f, "스캔 권한 허용", "blePerm", true, true);
       toggle(f, "유효 신호 없음", "silent", false, true);
       copy(f, "모의 수신 상태를 바꾸면 진행 중인 수집이 중지돼요.");
-      add(f, button("테스트 기록 초기화", false, () -> new AlertDialog.Builder(this)
+      add(f, button("테스트 기록 초기화", false, () -> ActionButtonStyle.show(new AlertDialog.Builder(this)
           .setMessage("이 기기의 테스트 글, 지급 내역, 수신 예시를 지울까요?")
           .setNegativeButton("취소", null).setPositiveButton("초기화", (dialog, item) -> {
             stopScan(); scan.reset(); store.review.prefs.edit().clear().apply();
             promptSensor = 0;
             store.device.edit().putInt("reviewOffset", 0).apply();
             openHome();
-          }).show()));
+          }).create())));
       add(body, button("테스트 모드 종료", true, this::finish));
       return;
     }
@@ -1196,7 +1376,6 @@ public final class MainActivity extends FieldPages
             false,
             () -> {
               stopScan();
-              rewardMessage = null;
               invitation = null;
               store.logout();
               history.clear();

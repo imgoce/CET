@@ -15,6 +15,11 @@ public final class PendingCollection {
     public enum State {
         /** 공용 API 2 전송 대기 (전송 전 네트워크 실패 3회 재시도 후 대기열) */
         NEED_PUBLIC,
+        /**
+         * 공용 API 2 요청을 내보내기 직전에 기록한다. 응답을 처리하기 전에 앱이 종료되면 서버가 받았는지 알 수 없으므로
+         * 다음 실행 때 PUBLIC_UNKNOWN 으로 바꾸고 자동으로 다시 보내지 않는다 (공용 API 2 에는 중복 방지 키가 없다)
+         */
+        SENDING_PUBLIC,
         /** 공용 API 2 에 보냈지만 응답을 못 받음. 자동 재전송·보상 없이 보류 */
         PUBLIC_UNKNOWN,
         /** 공용 단계 완료(또는 생략). 팀 DB 저장만 남음 — 같은 UUID·공용 id 로 재시도 */

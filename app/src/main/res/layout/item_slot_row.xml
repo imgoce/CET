@@ -5,8 +5,7 @@
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:orientation="vertical"
-    android:paddingTop="6dp"
-    android:paddingBottom="6dp">
+    android:paddingVertical="8dp">
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -16,9 +15,12 @@
 
         <TextView
             android:id="@+id/slot_time"
-            android:layout_width="68dp"
+            android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:textAppearance="?attr/textAppearanceLabelLarge"
+            android:layout_weight="1"
+            android:textColor="@color/cbnu_ink"
+            android:textSize="14sp"
+            android:textStyle="bold"
             tools:text="09–12시" />
 
         <TextView
@@ -26,29 +28,30 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:paddingStart="8dp"
-            android:paddingTop="2dp"
+            android:paddingTop="4dp"
             android:paddingEnd="8dp"
-            android:paddingBottom="2dp"
+            android:paddingBottom="4dp"
             android:textSize="12sp"
+            android:textStyle="bold"
             tools:text="판단 자료 부족" />
-
-        <TextView
-            android:id="@+id/slot_numbers"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:gravity="end"
-            android:textAppearance="?attr/textAppearanceBodySmall"
-            tools:text="응답 12 · 불편 58%" />
     </LinearLayout>
+
+    <TextView
+        android:id="@+id/slot_numbers"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="3dp"
+        android:textAppearance="?attr/textAppearanceBodySmall"
+        android:textColor="@color/cbnu_muted"
+        tools:text="응답 12 · 불편 58%" />
 
     <TextView
         android:id="@+id/slot_issues"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_marginStart="68dp"
         android:layout_marginTop="2dp"
         android:textAppearance="?attr/textAppearanceBodySmall"
+        android:textColor="@color/cbnu_muted"
         android:visibility="gone"
         tools:text="그늘 없음 4 · 냄새 3 · 기타 1"
         tools:visibility="visible" />

@@ -2,6 +2,7 @@ package com.opensrc.cet.results;
 
 import android.content.Context;
 import android.content.Intent;
+import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.os.Handler;
@@ -10,20 +11,20 @@ import android.util.TypedValue;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import androidx.activity.EdgeToEdge;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
-import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
-import androidx.core.view.WindowInsetsCompat;
 
-import com.google.android.material.appbar.MaterialToolbar;
 import com.google.android.material.materialswitch.MaterialSwitch;
+import com.opensrc.cet.ActionButtonStyle;
 import com.opensrc.cet.AppServices;
 import com.opensrc.cet.R;
+import com.opensrc.cet.SystemBars;
 import com.opensrc.cet.analysis.SiteAggregator.SiteSlot;
 import com.opensrc.cet.analysis.SiteAggregator.Status;
 import com.opensrc.cet.data.AnalysisInputs;
@@ -33,13 +34,16 @@ import com.opensrc.cet.map.SensorMarkers;
 
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
  * 환경 개선 결과 화면 (② 이승찬, AG-4). 지점별 8개 시간대(r4, 00~24시)의 판정·응답 수·불편 비율·상위 불편 항목.
- * 지점을 누르면 상세(AG-5 표, AG-6 그래프)를 연다.
+ * 센서별 요약을 펼치고 시간대별 상세 표와 그래프(AG-5·AG-6)를 열 수 있다.
  *
  * <p>③ getAnalysisInputs → ④ aggregateSites → 화면. 조회에 실패하면 0건으로 보이지 않게
  * 실패 안내와 다시 시도 버튼을 띄운다 (계약서 §12: 0건과 조회 실패를 구분).
@@ -49,9 +53,11 @@ public class SiteResultsActivity extends AppCompatActivity {
     /** 입력(선택): 열자마자 이 지점의 상세를 보여준다 */
     public static final String EXTRA_SENSOR_NO = "com.opensrc.cet.extra.RESULT_SENSOR_NO";
     private static final String STATE_CANDIDATES_ONLY = "candidatesOnly";
+    private static final String STATE_EXPANDED_SENSORS = "expandedSensors";
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private final Set<Integer> expandedSensors = new HashSet<>();
 
     private TextView periodText;
     private MaterialSwitch candidatesSwitch;
@@ -75,9 +81,9 @@ public class SiteResultsActivity extends AppCompatActivity {
         return intent;
     }
 
-    /** "sensor 07 · 수업용" / "sensor 18 · 연구실" */
+    /** "센서 7 · 수업용" / "센서 18 · 연구실" */
     static String siteTitle(int sensorNo) {
-        return SensorMarkers.publicName(sensorNo) + (SensorMarkers.isCourseSensor(sensorNo) ? " · 수업용" : " · 연구실");
+        return "센서 " + sensorNo + (SensorMarkers.isCourseSensor(sensorNo) ? " · 수업용" : " · 연구실");
     }
 
     @Override
@@ -85,15 +91,12 @@ public class SiteResultsActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
         setContentView(R.layout.activity_site_results);
-        View root = findViewById(R.id.results_root);
-        ViewCompat.setOnApplyWindowInsetsListener(root, (v, insets) -> {
-            Insets bars = insets.getInsets(WindowInsetsCompat.Type.systemBars());
-            v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
-            return insets;
-        });
+        SystemBars.hideStatusBar(getWindow());
+        SystemBars.padForDisplay(findViewById(R.id.results_root), true);
 
-        MaterialToolbar toolbar = findViewById(R.id.results_toolbar);
-        toolbar.setNavigationOnClickListener(v -> finish());
+        View back = findViewById(R.id.results_back);
+        ActionButtonStyle.apply(back, ActionButtonStyle.Tone.OUTLINE, 14);
+        back.setOnClickListener(v -> finish());
         periodText = findViewById(R.id.results_period);
         candidatesSwitch = findViewById(R.id.results_candidates_only);
         progress = findViewById(R.id.results_progress);
@@ -101,10 +104,17 @@ public class SiteResultsActivity extends AppCompatActivity {
         errorText = findViewById(R.id.results_error_text);
         emptyText = findViewById(R.id.results_empty);
         list = findViewById(R.id.results_list);
-        findViewById(R.id.results_retry).setOnClickListener(v -> load());
+        Button retry = findViewById(R.id.results_retry);
+        retry.setTextColor(Color.WHITE);
+        retry.setBackgroundTintList(null);
+        retry.setStateListAnimator(null);
+        ActionButtonStyle.apply(retry, ActionButtonStyle.Tone.PRIMARY, 14);
+        retry.setOnClickListener(v -> load());
 
         if (savedInstanceState != null) {
             candidatesOnly = savedInstanceState.getBoolean(STATE_CANDIDATES_ONLY);
+            ArrayList<Integer> savedExpanded = savedInstanceState.getIntegerArrayList(STATE_EXPANDED_SENSORS);
+            if (savedExpanded != null) expandedSensors.addAll(savedExpanded);
         } else if (getIntent().hasExtra(EXTRA_SENSOR_NO)) {
             pendingDetailSensorNo = getIntent().getIntExtra(EXTRA_SENSOR_NO, 0);
         }
@@ -121,6 +131,7 @@ public class SiteResultsActivity extends AppCompatActivity {
     protected void onSaveInstanceState(Bundle outState) {
         super.onSaveInstanceState(outState);
         outState.putBoolean(STATE_CANDIDATES_ONLY, candidatesOnly);
+        outState.putIntegerArrayList(STATE_EXPANDED_SENSORS, new ArrayList<>(expandedSensors));
     }
 
     @Override
@@ -213,7 +224,36 @@ public class SiteResultsActivity extends AppCompatActivity {
         }
 
         ViewGroup rows = card.findViewById(R.id.site_slots);
+        View header = card.findViewById(R.id.site_header);
+        View arrow = card.findViewById(R.id.site_expand_icon);
+        updateSiteExpansion(inflater, group, rows, header, arrow);
+        header.setOnClickListener(v -> {
+            if (!expandedSensors.remove(group.sensorNo)) expandedSensors.add(group.sensorNo);
+            updateSiteExpansion(inflater, group, rows, header, arrow);
+        });
+        View detail = card.findViewById(R.id.site_detail_action);
+        ActionButtonStyle.apply(detail, ActionButtonStyle.Tone.OUTLINE, 12);
+        detail.setPaddingRelative(dp(this, 8), detail.getPaddingTop(), detail.getPaddingEnd(),
+                detail.getPaddingBottom());
+        detail.setOnClickListener(v -> openDetail(group.sensorNo));
+        return card;
+    }
+
+    private void updateSiteExpansion(LayoutInflater inflater, SiteResults.SiteGroup group,
+                                     ViewGroup rows, View header, View arrow) {
+        boolean expanded = expandedSensors.contains(group.sensorNo);
+        if (expanded && rows.getChildCount() == 0) bindSiteSlots(inflater, group, rows);
+        rows.setVisibility(expanded ? View.VISIBLE : View.GONE);
+        arrow.setRotation(expanded ? 180f : 0f);
+        ViewCompat.setStateDescription(header,
+                getString(expanded ? R.string.results_site_expanded : R.string.results_site_collapsed));
+    }
+
+    private void bindSiteSlots(LayoutInflater inflater, SiteResults.SiteGroup group, ViewGroup rows) {
         for (SiteSlot<Issue> slot : group.slots) {
+            View divider = new View(this);
+            divider.setBackgroundColor(getColor(R.color.cbnu_line));
+            rows.addView(divider, ViewGroup.LayoutParams.MATCH_PARENT, dp(this, 1));
             View row = inflater.inflate(R.layout.item_slot_row, rows, false);
             ((TextView) row.findViewById(R.id.slot_time)).setText(ResultText.slot(slot.slotStartHour));
             TextView status = row.findViewById(R.id.slot_status);
@@ -227,9 +267,6 @@ public class SiteResultsActivity extends AppCompatActivity {
             issues.setText(top);
             rows.addView(row);
         }
-        card.setOnClickListener(v -> openDetail(group.sensorNo));
-        card.setContentDescription(siteTitle(group.sensorNo) + ", 눌러서 상세 보기");
-        return card;
     }
 
     private void openDetail(int sensorNo) {
@@ -242,29 +279,33 @@ public class SiteResultsActivity extends AppCompatActivity {
         }
     }
 
-    /** 판정 색: 점검 후보 빨강, 일반 초록, 자료 부족 회색 */
-    private void styleStatus(TextView view, Status status) {
+    static void styleStatus(TextView view, Status status) {
         int bg;
         int fg;
         switch (status) {
             case CANDIDATE:
-                bg = 0xFFFDECEA;
-                fg = 0xFFB3261E;
+                bg = R.color.results_blush;
+                fg = R.color.results_candidate_text;
                 break;
             case NORMAL:
-                bg = 0xFFE6F4EA;
-                fg = 0xFF1E7B34;
+                bg = R.color.results_teal_tint;
+                fg = R.color.results_teal;
                 break;
             default:
-                bg = 0xFFEEEEEE;
-                fg = 0xFF616161;
+                bg = R.color.results_neutral;
+                fg = R.color.cbnu_muted;
                 break;
         }
+        Context context = view.getContext();
         GradientDrawable shape = new GradientDrawable();
-        shape.setColor(bg);
-        shape.setCornerRadius(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 10,
-                getResources().getDisplayMetrics()));
+        shape.setColor(context.getColor(bg));
+        shape.setCornerRadius(dp(context, 16));
         view.setBackground(shape);
-        view.setTextColor(fg);
+        view.setTextColor(context.getColor(fg));
+    }
+
+    static int dp(Context context, float value) {
+        return Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, value,
+                context.getResources().getDisplayMetrics()));
     }
 }

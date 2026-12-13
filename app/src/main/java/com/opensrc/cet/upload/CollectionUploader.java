@@ -13,6 +13,9 @@ import com.opensrc.cet.publicapi.UploadResult;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.Objects;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 수집 기록 한 건을 공용 API 2 → 팀 DB 순서로 저장한다 (계약서 v1.5.1-r3 §05·§06, DC-5~7, EX-4~6).
@@ -23,6 +26,8 @@ import java.util.Objects;
  *   <li>테스트 모드: 공용 요청 0건 → 테스트 저장 공간에만 commitCollection</li>
  *   <li>공용 전송 전 네트워크 실패만 5초 간격 최대 3회 재시도, 그래도 안 되면 대기열</li>
  *   <li>보냈는데 응답 유실 → PUBLIC_UNKNOWN 보류 (자동 재전송·보상 없음)</li>
+ *   <li>요청을 내보내기 직전 SENDING_PUBLIC 을 기기에 기록한다. 응답 처리 전에 앱이 종료돼 남은 기록은
+ *       재실행 때 PUBLIC_UNKNOWN 으로 바꾼다 (서버 수신 여부를 알 수 없어 자동 재전송하지 않는다)</li>
  *   <li>공용 400 입력 오류 → 같은 값으로 다시 보내지 않고 버린다</li>
  *   <li>공용 성공 후 팀 DB 만 실패 → 같은 UUID·공용 id 로 팀 DB 만 재시도 ({@link #retryPending})</li>
  *   <li>미완료 기록은 최초 수집(collectedAt) 후 24시간까지 보관</li>
@@ -83,6 +88,11 @@ public final class CollectionUploader {
     private final Scheduler scheduler;
     private final Clock clock;
     private final boolean testMode;
+    /**
+     * 이 프로세스에서 공용 응답이나 재시도 예약을 기다리는 기록. 화면이 다시 열려 retryPending 이 불려도
+     * 진행 중인 요청을 중복으로 보내거나 PUBLIC_UNKNOWN 으로 바꾸지 않는다. 프로세스가 끝나면 비워진다.
+     */
+    private static final Set<UUID> IN_FLIGHT = ConcurrentHashMap.newKeySet();
 
     public CollectionUploader(PublicUploader publicApi, Committer committer, PendingStore store,
                               Scheduler scheduler, Clock clock, boolean testMode) {
@@ -115,7 +125,7 @@ public final class CollectionUploader {
         } else {
             PendingCollection record = new PendingCollection(draft, deviceId,
                     PendingCollection.State.NEED_PUBLIC, PublicRoute.UPLOADED, null);
-            store.put(record);
+            IN_FLIGHT.add(record.collectionId());
             uploadPublic(record, 0, listener);
         }
     }
@@ -139,6 +149,7 @@ public final class CollectionUploader {
     public void retryPending(Listener listener) {
         Objects.requireNonNull(listener, "listener");
         for (PendingCollection record : store.all()) {
+            if (IN_FLIGHT.contains(record.collectionId())) continue;   // 이 실행에서 처리 중
             if (expired(record)) {
                 // EX-4-1: 만료된 미완료 요청은 폐기하고 화면에 미완료 상태를 알린다
                 store.remove(record.collectionId());
@@ -147,8 +158,18 @@ public final class CollectionUploader {
             }
             switch (record.state) {
                 case NEED_PUBLIC:
+                    IN_FLIGHT.add(record.collectionId());
                     uploadPublic(record, 0, listener);
                     break;
+                case SENDING_PUBLIC: {
+                    // 이전 실행이 요청을 내보낸 뒤 결과를 기록하지 못하고 끝났다. 서버가 받았을 수 있다
+                    PendingCollection held = record.with(PendingCollection.State.PUBLIC_UNKNOWN,
+                            PublicRoute.UPLOADED, null);
+                    store.put(held);
+                    listener.onDone(held, Outcome.PUBLIC_UNKNOWN, null,
+                            "공용 서버 전송 중 앱이 종료돼 저장 여부를 확인할 수 없습니다");
+                    break;
+                }
                 case NEED_TEAM_DB:
                     commit(record, listener);
                     break;
@@ -164,7 +185,12 @@ public final class CollectionUploader {
     }
 
     private void uploadPublic(PendingCollection record, int retries, Listener listener) {
+        // 요청을 내보내기 전에 기록한다. 이 기록이 남은 채 앱이 끝나면 재실행 때 PUBLIC_UNKNOWN 이 된다
+        store.put(record.with(PendingCollection.State.SENDING_PUBLIC, PublicRoute.UPLOADED, null));
         publicApi.upload(record.measurement(), record.deviceId, result -> {
+            if (result.status != UploadResult.Status.NOT_SENT || retries >= MAX_RETRIES) {
+                IN_FLIGHT.remove(record.collectionId());
+            }
             switch (result.status) {
                 case SUCCESS: {
                     PendingCollection uploaded = record.with(PendingCollection.State.NEED_TEAM_DB,
@@ -174,6 +200,7 @@ public final class CollectionUploader {
                     break;
                 }
                 case NOT_SENT:
+                    store.put(record);   // 서버에 닿지 않은 요청: 앱이 종료돼도 다음 실행에서 다시 보낸다
                     if (retries < MAX_RETRIES) {
                         scheduler.schedule(() -> uploadPublic(record, retries + 1, listener), RETRY_DELAY);
                     } else {
